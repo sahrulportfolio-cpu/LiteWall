@@ -1,0 +1,7 @@
+LiteWall.exe
+release/
+bin/
+obj/
+*.user
+*.suo
+.vs/

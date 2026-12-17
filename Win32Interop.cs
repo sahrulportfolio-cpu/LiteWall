@@ -1,0 +1,463 @@
+using System;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+
+namespace LiteWall
+{
+    public static class Win32Interop
+    {
+        private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
+        public delegate void WinEventDelegate(
+            IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
+            int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+
+        public const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+        public const uint EVENT_SYSTEM_MINIMIZESTART = 0x0016;
+        public const uint EVENT_SYSTEM_MINIMIZEEND = 0x0017;
+        public const uint EVENT_SYSTEM_MOVESIZEEND = 0x000B;
+        private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+        private const uint WINEVENT_SKIPOWNPROCESS = 0x0002;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+            public int Width { get { return Right - Left; } }
+            public int Height { get { return Bottom - Top; } }
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+        private struct MONITORINFO
+        {
+            public int cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
+        }
+
+        private enum QUERY_USER_NOTIFICATION_STATE
+        {
+            QUNS_NOT_PRESENT = 1,
+            QUNS_BUSY = 2,
+            QUNS_RUNNING_D3D_FULL_SCREEN = 3,
+            QUNS_PRESENTATION_MODE = 4,
+            QUNS_ACCEPTS_NOTIFICATIONS = 5,
+            QUNS_QUIET_TIME = 6,
+            QUNS_APP = 7
+        }
+
+        private const int GWL_EXSTYLE = -20;
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WS_EX_NOACTIVATE = 0x08000000;
+        private const uint GA_PARENT = 1;
+        private const uint SMTO_NORMAL = 0x0000;
+        private const uint MONITOR_DEFAULTTONEAREST = 2;
+        private const uint SPI_GETDESKWALLPAPER = 0x0073;
+        private const uint SPI_SETDESKWALLPAPER = 0x0014;
+        private const uint SPIF_SENDCHANGE = 0x0002;
+        private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr FindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string lpszWindow);
+
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+        private static extern IntPtr SendMessageTimeout(
+            IntPtr hWnd, uint Msg, UIntPtr wParam, IntPtr lParam,
+            uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsZoomed(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+        private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        [DllImport("shell32.dll")]
+        private static extern int SHQueryUserNotificationState(out QUERY_USER_NOTIFICATION_STATE pquns);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern bool SystemParametersInfo(uint uiAction, uint uiParam, StringBuilder pvParam, uint fWinIni);
+
+        [DllImport("user32.dll", CharSet = CharSet.Auto)]
+        private static extern bool SystemParametersInfo(uint uiAction, uint uiParam, string pvParam, uint fWinIni);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDpiAwarenessContext(IntPtr dpiFlag);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetProcessDPIAware();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetWinEventHook(
+            uint eventMin, uint eventMax, IntPtr hmodWinEventProc,
+            WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
+        [DllImport("psapi.dll")]
+        private static extern bool EmptyWorkingSet(IntPtr hProcess);
+
+        public static IntPtr HookWinEvent(uint eventMin, uint eventMax, WinEventDelegate callback)
+        {
+            try
+            {
+                return SetWinEventHook(eventMin, eventMax, IntPtr.Zero, callback, 0, 0,
+                    WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+            }
+            catch
+            {
+                return IntPtr.Zero;
+            }
+        }
+
+        public static void UnhookEvent(IntPtr hook)
+        {
+            if (hook != IntPtr.Zero)
+            {
+                try { UnhookWinEvent(hook); } catch { }
+            }
+        }
+
+        public static void TrimMemory()
+        {
+            try
+            {
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, false);
+                using (var proc = Process.GetCurrentProcess())
+                {
+                    EmptyWorkingSet(proc.Handle);
+                }
+            }
+            catch { }
+        }
+
+        public static void EnableDpiAwareness()
+        {
+            try
+            {
+                if (!SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2))
+                {
+                    SetProcessDPIAware();
+                }
+            }
+            catch
+            {
+                try { SetProcessDPIAware(); } catch { }
+            }
+        }
+
+        public static bool IsValidWindow(IntPtr hwnd)
+        {
+            return hwnd != IntPtr.Zero && IsWindow(hwnd);
+        }
+
+        public static IntPtr GetWindowParent(IntPtr hwnd)
+        {
+            return hwnd != IntPtr.Zero ? GetAncestor(hwnd, GA_PARENT) : IntPtr.Zero;
+        }
+
+        private static IntPtr FindDesktopWorkerW(IntPtr progman, bool requireSeparateWorkerW)
+        {
+            IntPtr workerw = IntPtr.Zero;
+
+            // Classic Windows 10 & Windows 11 22H2/23H2 method
+            EnumWindows((topHandle, topParamHandle) =>
+            {
+                IntPtr shellDefView = FindWindowEx(topHandle, IntPtr.Zero, "SHELLDLL_DefView", null);
+                if (shellDefView != IntPtr.Zero)
+                {
+                    if (!requireSeparateWorkerW || topHandle != progman)
+                    {
+                        workerw = FindWindowEx(IntPtr.Zero, topHandle, "WorkerW", null);
+                    }
+                    return false;
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            // Windows 11 24H2+ fallback: WorkerW is a direct child of Progman
+            if (workerw == IntPtr.Zero)
+            {
+                workerw = FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
+            }
+
+            return workerw;
+        }
+
+        /// <summary>
+        /// Finds or spawns the desktop WorkerW window behind desktop icons (SHELLDLL_DefView).
+        /// Supports Windows 10, Windows 11 22H2/23H2, and Windows 11 24H2+.
+        /// </summary>
+        public static IntPtr GetDesktopWorkerW()
+        {
+            IntPtr progman = FindWindow("Progman", null);
+            if (progman == IntPtr.Zero) return IntPtr.Zero;
+
+            // Reuse existing WorkerW without repeatedly sending 0x052C to Progman
+            IntPtr existing = FindDesktopWorkerW(progman, requireSeparateWorkerW: true);
+            if (existing != IntPtr.Zero && IsWindow(existing))
+                return existing;
+
+            UIntPtr result;
+            // Magic undocumented message that spawns WorkerW behind desktop icons
+            SendMessageTimeout(progman, 0x052C, new UIntPtr(0xD), new IntPtr(0x1), SMTO_NORMAL, 1000, out result);
+            SendMessageTimeout(progman, 0x052C, UIntPtr.Zero, IntPtr.Zero, SMTO_NORMAL, 1000, out result);
+
+            IntPtr workerw = FindDesktopWorkerW(progman, requireSeparateWorkerW: false);
+            return workerw != IntPtr.Zero ? workerw : progman;
+        }
+
+        /// <summary>
+        /// Ensures the wallpaper window is attached to the current WorkerW and sized to the primary monitor.
+        /// </summary>
+        public static IntPtr EnsureWindowEmbedded(IntPtr hwnd)
+        {
+            if (!IsValidWindow(hwnd)) return IntPtr.Zero;
+
+            IntPtr workerw = GetDesktopWorkerW();
+            if (workerw == IntPtr.Zero) return IntPtr.Zero;
+
+            // Hide from Alt+Tab and prevent focus stealing
+            int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+            int desiredStyle = exStyle | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            if (exStyle != desiredStyle)
+            {
+                SetWindowLong(hwnd, GWL_EXSTYLE, desiredStyle);
+            }
+
+            if (GetAncestor(hwnd, GA_PARENT) != workerw)
+            {
+                SetParent(hwnd, workerw);
+            }
+
+            PositionToPrimaryMonitor(hwnd, workerw);
+            return workerw;
+        }
+
+        /// <summary>
+        /// Attaches the wallpaper window to WorkerW and sizes it to cover the primary monitor.
+        /// </summary>
+        public static bool EmbedWindowToDesktop(IntPtr hwnd)
+        {
+            return EnsureWindowEmbedded(hwnd) != IntPtr.Zero;
+        }
+
+        public static void PositionToPrimaryMonitor(IntPtr hwnd, IntPtr workerw)
+        {
+            var primary = Screen.PrimaryScreen.Bounds;
+            RECT workerRect;
+            int offsetX = primary.Left;
+            int offsetY = primary.Top;
+
+            if (workerw != IntPtr.Zero && GetWindowRect(workerw, out workerRect))
+            {
+                offsetX = primary.Left - workerRect.Left;
+                offsetY = primary.Top - workerRect.Top;
+            }
+            else
+            {
+                var virt = SystemInformation.VirtualScreen;
+                offsetX = primary.Left - virt.Left;
+                offsetY = primary.Top - virt.Top;
+            }
+
+            MoveWindow(hwnd, offsetX, offsetY, primary.Width, primary.Height, true);
+        }
+
+        /// <summary>
+        /// Forces Windows desktop to repaint the static wallpaper cleanly after exit.
+        /// </summary>
+        public static void RefreshDesktopWallpaper()
+        {
+            try
+            {
+                var sb = new StringBuilder(512);
+                if (SystemParametersInfo(SPI_GETDESKWALLPAPER, (uint)sb.Capacity, sb, 0))
+                {
+                    string wallPath = sb.ToString();
+                    if (!string.IsNullOrEmpty(wallPath))
+                    {
+                        SystemParametersInfo(SPI_SETDESKWALLPAPER, 0, wallPath, SPIF_SENDCHANGE);
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore
+            }
+        }
+
+        /// <summary>
+        /// Lightweight check whether wallpaper playback should be auto-paused right now.
+        /// </summary>
+        public static bool ShouldAutoPause(AutoPauseMode mode, bool pauseOnBattery, out string reason)
+        {
+            reason = "";
+
+            if (pauseOnBattery && SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline)
+            {
+                reason = "Mode Baterai (Hemat Daya)";
+                return true;
+            }
+
+            if (mode == AutoPauseMode.Off)
+                return false;
+
+            // 1. Check Windows Shell Notification State (very fast, catches DirectX/Vulkan fullscreen games & lock screen)
+            QUERY_USER_NOTIFICATION_STATE state;
+            if (SHQueryUserNotificationState(out state) == 0)
+            {
+                switch (state)
+                {
+                    case QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN:
+                        reason = "Game Fullscreen (Direct3D)";
+                        return true;
+                    case QUERY_USER_NOTIFICATION_STATE.QUNS_BUSY:
+                        reason = "Aplikasi Fullscreen";
+                        return true;
+                    case QUERY_USER_NOTIFICATION_STATE.QUNS_PRESENTATION_MODE:
+                        reason = "Mode Presentasi";
+                        return true;
+                    case QUERY_USER_NOTIFICATION_STATE.QUNS_NOT_PRESENT:
+                        reason = "Layar Terkunci / Idle";
+                        return true;
+                }
+            }
+
+            // 2. Check Foreground Window bounds (catches Borderless Fullscreen games, YouTube/VLC fullscreen, & Maximized windows)
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero || !IsWindowVisible(fg) || IsIconic(fg))
+                return false;
+
+            // Ignore our own process
+            uint fgPid;
+            GetWindowThreadProcessId(fg, out fgPid);
+            if (fgPid == (uint)Process.GetCurrentProcess().Id)
+                return false;
+
+            // Ignore Desktop & Shell system windows
+            var classSb = new StringBuilder(128);
+            GetClassName(fg, classSb, classSb.Capacity);
+            string cls = classSb.ToString();
+            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+                cls == "Shell_SecondaryTrayWnd" || cls == "NotifyIconOverflowWindow" ||
+                cls == "DV2ControlHost" || cls == "Windows.UI.Core.CoreWindow")
+            {
+                return false;
+            }
+
+            RECT winRect;
+            if (!GetWindowRect(fg, out winRect))
+                return false;
+
+            // Only pause if the foreground window is on the primary monitor (where our wallpaper lives)
+            IntPtr hMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+            var mi = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
+            if (!GetMonitorInfo(hMon, ref mi))
+                return false;
+
+            var primary = Screen.PrimaryScreen.Bounds;
+            bool onPrimary = Math.Abs(mi.rcMonitor.Left - primary.Left) <= 2 &&
+                             Math.Abs(mi.rcMonitor.Top - primary.Top) <= 2;
+            if (!onPrimary)
+                return false;
+
+            const int tolerance = 4;
+            bool isFullscreen =
+                winRect.Left <= mi.rcMonitor.Left + tolerance &&
+                winRect.Top <= mi.rcMonitor.Top + tolerance &&
+                winRect.Right >= mi.rcMonitor.Right - tolerance &&
+                winRect.Bottom >= mi.rcMonitor.Bottom - tolerance;
+
+            if (isFullscreen)
+            {
+                reason = "Fullscreen: " + GetSafeProcessName(fgPid);
+                return true;
+            }
+
+            if (mode == AutoPauseMode.FullscreenOrMaximized)
+            {
+                bool coversWorkArea =
+                    IsZoomed(fg) ||
+                    (winRect.Left <= mi.rcWork.Left + tolerance &&
+                     winRect.Top <= mi.rcWork.Top + tolerance &&
+                     winRect.Right >= mi.rcWork.Right - tolerance &&
+                     winRect.Bottom >= mi.rcWork.Bottom - tolerance);
+
+                if (coversWorkArea)
+                {
+                    reason = "Maximized: " + GetSafeProcessName(fgPid);
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static string GetSafeProcessName(uint pid)
+        {
+            try
+            {
+                using (var proc = Process.GetProcessById((int)pid))
+                {
+                    return proc.ProcessName;
+                }
+            }
+            catch
+            {
+                return "App";
+            }
+        }
+    }
+}
