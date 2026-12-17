@@ -1,11 +1,34 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 
 namespace LiteWall
 {
+    public class MonitorSlotInfo
+    {
+        public int Index { get; set; }
+        public string DeviceName { get; set; }
+        public bool IsPrimary { get; set; }
+        public Rectangle Bounds { get; set; }
+        public bool IsPortrait { get { return Bounds.Height > Bounds.Width; } }
+
+        public string DisplaySummary
+        {
+            get
+            {
+                string orient = IsPortrait ? "Portrait" : "Landscape";
+                string prim = IsPrimary ? " • Utama" : "";
+                return string.Format("Monitor {0} ({1}x{2} • {3}{4})",
+                    Index + 1, Bounds.Width, Bounds.Height, orient, prim);
+            }
+        }
+    }
+
     public static class Win32Interop
     {
         private delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
@@ -60,6 +83,10 @@ namespace LiteWall
         private const uint SPI_GETDESKWALLPAPER = 0x0073;
         private const uint SPI_SETDESKWALLPAPER = 0x0014;
         private const uint SPIF_SENDCHANGE = 0x0002;
+        private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOMOVE = 0x0002;
+        private const uint SWP_NOACTIVATE = 0x0010;
+        private static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
         private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
 
         [DllImport("user32.dll", SetLastError = true)]
@@ -88,6 +115,15 @@ namespace LiteWall
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+        private static extern IntPtr LoadLibrary(string lpFileName);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool FreeLibrary(IntPtr hModule);
 
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
@@ -258,13 +294,97 @@ namespace LiteWall
             return workerw != IntPtr.Zero ? workerw : progman;
         }
 
-        /// <summary>
-        /// Ensures the wallpaper window is attached to the current WorkerW and sized to the primary monitor.
-        /// </summary>
+        public static bool IsWindowsMediaPlayerAvailable()
+        {
+            try
+            {
+                IntPtr hMod = LoadLibrary("wmp.dll");
+                if (hMod != IntPtr.Zero)
+                {
+                    FreeLibrary(hMod);
+                    return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static MonitorSlotInfo[] GetActiveMonitors(int maxCount = AppConfig.MaxMonitors)
+        {
+            var screens = Screen.AllScreens;
+            if (screens == null || screens.Length == 0)
+            {
+                return new[]
+                {
+                    new MonitorSlotInfo
+                    {
+                        Index = 0,
+                        DeviceName = "DISPLAY1",
+                        IsPrimary = true,
+                        Bounds = new Rectangle(0, 0, 1920, 1080)
+                    }
+                };
+            }
+
+            // Sort left-to-right, then top-to-bottom so Monitor 1..3 matches physical desk layout
+            var ordered = screens
+                .OrderBy(s => s.Bounds.Left)
+                .ThenBy(s => s.Bounds.Top)
+                .ToList();
+
+            // If user has > maxCount monitors, guarantee Primary is kept + closest others
+            if (ordered.Count > maxCount)
+            {
+                var primary = ordered.FirstOrDefault(s => s.Primary);
+                var selected = ordered.Take(maxCount).ToList();
+                if (primary != null && !selected.Contains(primary))
+                {
+                    selected[selected.Count - 1] = primary;
+                    selected = selected.OrderBy(s => s.Bounds.Left).ThenBy(s => s.Bounds.Top).ToList();
+                }
+                ordered = selected;
+            }
+
+            var result = new MonitorSlotInfo[ordered.Count];
+            for (int i = 0; i < ordered.Count; i++)
+            {
+                result[i] = new MonitorSlotInfo
+                {
+                    Index = i,
+                    DeviceName = ordered[i].DeviceName,
+                    IsPrimary = ordered[i].Primary,
+                    Bounds = ordered[i].Bounds
+                };
+            }
+            return result;
+        }
+
+        public static Rectangle GetCombinedBounds(MonitorSlotInfo[] monitors)
+        {
+            if (monitors == null || monitors.Length == 0)
+                return Screen.PrimaryScreen.Bounds;
+
+            int minLeft = monitors.Min(m => m.Bounds.Left);
+            int minTop = monitors.Min(m => m.Bounds.Top);
+            int maxRight = monitors.Max(m => m.Bounds.Right);
+            int maxBottom = monitors.Max(m => m.Bounds.Bottom);
+            return Rectangle.FromLTRB(minLeft, minTop, maxRight, maxBottom);
+        }
+
         public static IntPtr EnsureWindowEmbedded(IntPtr hwnd)
+        {
+            return EnsureWindowEmbedded(hwnd, Screen.PrimaryScreen.Bounds);
+        }
+
+        /// <summary>
+        /// Ensures the wallpaper window is attached to the current WorkerW/Progman and sized to targetBounds.
+        /// Handles Windows 10, Windows 11 22H2/23H2, Windows 11 24H2+, and disabled window animations.
+        /// </summary>
+        public static IntPtr EnsureWindowEmbedded(IntPtr hwnd, Rectangle targetBounds)
         {
             if (!IsValidWindow(hwnd)) return IntPtr.Zero;
 
+            IntPtr progman = FindWindow("Progman", null);
             IntPtr workerw = GetDesktopWorkerW();
             if (workerw == IntPtr.Zero) return IntPtr.Zero;
 
@@ -281,7 +401,14 @@ namespace LiteWall
                 SetParent(hwnd, workerw);
             }
 
-            PositionToPrimaryMonitor(hwnd, workerw);
+            // If we fell back to Progman (e.g. animations disabled or Win11 24H2 raised desktop),
+            // push behind SHELLDLL_DefView so desktop icons remain visible and clickable.
+            if (workerw == progman)
+            {
+                SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+
+            PositionToBounds(hwnd, workerw, targetBounds);
             return workerw;
         }
 
@@ -290,29 +417,33 @@ namespace LiteWall
         /// </summary>
         public static bool EmbedWindowToDesktop(IntPtr hwnd)
         {
-            return EnsureWindowEmbedded(hwnd) != IntPtr.Zero;
+            return EnsureWindowEmbedded(hwnd, Screen.PrimaryScreen.Bounds) != IntPtr.Zero;
         }
 
         public static void PositionToPrimaryMonitor(IntPtr hwnd, IntPtr workerw)
         {
-            var primary = Screen.PrimaryScreen.Bounds;
+            PositionToBounds(hwnd, workerw, Screen.PrimaryScreen.Bounds);
+        }
+
+        public static void PositionToBounds(IntPtr hwnd, IntPtr workerw, Rectangle targetBounds)
+        {
             RECT workerRect;
-            int offsetX = primary.Left;
-            int offsetY = primary.Top;
+            int offsetX = targetBounds.Left;
+            int offsetY = targetBounds.Top;
 
             if (workerw != IntPtr.Zero && GetWindowRect(workerw, out workerRect))
             {
-                offsetX = primary.Left - workerRect.Left;
-                offsetY = primary.Top - workerRect.Top;
+                offsetX = targetBounds.Left - workerRect.Left;
+                offsetY = targetBounds.Top - workerRect.Top;
             }
             else
             {
                 var virt = SystemInformation.VirtualScreen;
-                offsetX = primary.Left - virt.Left;
-                offsetY = primary.Top - virt.Top;
+                offsetX = targetBounds.Left - virt.Left;
+                offsetY = targetBounds.Top - virt.Top;
             }
 
-            MoveWindow(hwnd, offsetX, offsetY, primary.Width, primary.Height, true);
+            MoveWindow(hwnd, offsetX, offsetY, targetBounds.Width, targetBounds.Height, true);
         }
 
         /// <summary>
@@ -342,6 +473,11 @@ namespace LiteWall
         /// Lightweight check whether wallpaper playback should be auto-paused right now.
         /// </summary>
         public static bool ShouldAutoPause(AutoPauseMode mode, bool pauseOnBattery, out string reason)
+        {
+            return ShouldAutoPause(mode, pauseOnBattery, false, out reason);
+        }
+
+        public static bool ShouldAutoPause(AutoPauseMode mode, bool pauseOnBattery, bool checkAllMonitors, out string reason)
         {
             reason = "";
 
@@ -401,17 +537,20 @@ namespace LiteWall
             if (!GetWindowRect(fg, out winRect))
                 return false;
 
-            // Only pause if the foreground window is on the primary monitor (where our wallpaper lives)
+            // Check monitor where the foreground window lives
             IntPtr hMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
             var mi = new MONITORINFO { cbSize = Marshal.SizeOf(typeof(MONITORINFO)) };
             if (!GetMonitorInfo(hMon, ref mi))
                 return false;
 
-            var primary = Screen.PrimaryScreen.Bounds;
-            bool onPrimary = Math.Abs(mi.rcMonitor.Left - primary.Left) <= 2 &&
-                             Math.Abs(mi.rcMonitor.Top - primary.Top) <= 2;
-            if (!onPrimary)
-                return false;
+            if (!checkAllMonitors)
+            {
+                var primary = Screen.PrimaryScreen.Bounds;
+                bool onPrimary = Math.Abs(mi.rcMonitor.Left - primary.Left) <= 2 &&
+                                 Math.Abs(mi.rcMonitor.Top - primary.Top) <= 2;
+                if (!onPrimary)
+                    return false;
+            }
 
             const int tolerance = 4;
             bool isFullscreen =

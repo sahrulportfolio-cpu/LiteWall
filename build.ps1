@@ -20,7 +20,7 @@ if (Test-Path $manifest) { $extraArgs += "/win32manifest:$manifest" }
     /nologo `
     /target:winexe `
     /optimize+ `
-    /platform:x64 `
+    /platform:anycpu `
     @extraArgs `
     /out:$out `
     /reference:System.dll `
@@ -53,7 +53,7 @@ Copy-Item $out (Join-Path $releaseDir "LiteWall.exe") -Force
 $guidePath = Join-Path $releaseDir "CARA_PAKAI.txt"
 @"
 ==================================================
-  LiteWall v2.0.1 — Ultra-Light Live Wallpaper
+  LiteWall v2.1.0 — Ultra-Light Live Wallpaper
 ==================================================
 
 Cara Pakai (Tanpa Install):
@@ -64,6 +64,7 @@ Cara Pakai (Tanpa Install):
 
 Fitur:
 - Super ringan (~5 MB RAM di background, 0% CPU).
+- Multi-Monitor (Maks. 3 Monitor): pilih Monitor Utama, Duplikat, atau Nyambung (Span) lengkap dengan setting Portrait & Landscape per monitor.
 - Auto-Pause & otomatis lepas VRAM saat main game atau buka aplikasi fullscreen.
 - Bisa diaktifkan otomatis saat Windows menyala (centang Startup di pengaturan).
 - Klik 2x ikon LiteWall di System Tray (atau klik lagi LiteWall.exe) kapan saja untuk membuka pengaturan.
@@ -77,7 +78,7 @@ Catatan:
 - Tidak perlu install apa pun di Windows 10 & Windows 11.
 "@ | Set-Content -Path $guidePath -Encoding UTF8
 
-$zipPath = Join-Path $releaseDir "LiteWall_v2.0.1_Portable.zip"
+$zipPath = Join-Path $releaseDir "LiteWall_v2.1.0_Portable.zip"
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 Compress-Archive -Path (Join-Path $releaseDir "LiteWall.exe"), $guidePath -DestinationPath $zipPath -CompressionLevel Optimal
 $zipKb = [math]::Round((Get-Item $zipPath).Length / 1KB, 1)

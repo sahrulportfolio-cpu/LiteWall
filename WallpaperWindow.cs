@@ -1,18 +1,25 @@
 using System;
+using System.Drawing;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Win32;
+using WinForms = System.Windows.Forms;
+using WpfBrushes = System.Windows.Media.Brushes;
 
 namespace LiteWall
 {
     public class WallpaperWindow : Window
     {
         private readonly MediaElement _media;
+        private readonly Grid _rootGrid;
         private IntPtr _hwnd = IntPtr.Zero;
         private IntPtr _workerW = IntPtr.Zero;
+        private Rectangle _targetBounds;
+        private MonitorOrientation _orientation = MonitorOrientation.Auto;
+        private bool _allowAudio = true;
         private bool _isPlaying = false;
         private bool _hasMedia = false;
         private bool _isVramUnloaded = false;
@@ -29,6 +36,8 @@ namespace LiteWall
         public bool IsVramUnloaded { get { return _isVramUnloaded; } }
         public bool IsClosed { get { return _isClosed; } }
         public TimeSpan SavedPosition { get { return _savedPosition; } }
+        public Rectangle TargetBounds { get { return _targetBounds; } }
+        public MonitorOrientation Orientation { get { return _orientation; } }
         public bool IsHostAlive
         {
             get
@@ -41,14 +50,23 @@ namespace LiteWall
         }
 
         public WallpaperWindow()
+            : this(WinForms.Screen.PrimaryScreen.Bounds, MonitorOrientation.Auto, true, 0)
         {
-            Title = "LiteWall_DesktopHost";
+        }
+
+        public WallpaperWindow(Rectangle targetBounds, MonitorOrientation orientation, bool allowAudio, int slotIndex)
+        {
+            _targetBounds = targetBounds;
+            _orientation = orientation;
+            _allowAudio = allowAudio;
+
+            Title = slotIndex == 0 ? "LiteWall_DesktopHost" : ("LiteWall_DesktopHost_" + (slotIndex + 1));
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             ShowInTaskbar = false;
             ShowActivated = false;
             AllowsTransparency = false; // Keep hardware-accelerated Direct3D rendering
-            Background = Brushes.Black;
+            Background = WpfBrushes.Black;
             Left = 0;
             Top = 0;
             Width = SystemParameters.PrimaryScreenWidth;
@@ -67,15 +85,54 @@ namespace LiteWall
             _media.MediaEnded += OnMediaEnded;
             _media.MediaFailed += OnMediaFailed;
 
-            Content = _media;
+            _rootGrid = new Grid
+            {
+                Background = WpfBrushes.Black,
+                ClipToBounds = true
+            };
+            _rootGrid.Children.Add(_media);
+            ApplyOrientationTransform();
+
+            Content = _rootGrid;
             SourceInitialized += OnSourceInitialized;
-            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         }
 
         private void OnSourceInitialized(object sender, EventArgs e)
         {
             _hwnd = new WindowInteropHelper(this).Handle;
-            _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd);
+            _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd, _targetBounds);
+        }
+
+        private void ApplyOrientationTransform()
+        {
+            switch (_orientation)
+            {
+                case MonitorOrientation.Portrait:
+                    _media.LayoutTransform = new RotateTransform(90);
+                    break;
+                case MonitorOrientation.PortraitFlipped:
+                    _media.LayoutTransform = new RotateTransform(270);
+                    break;
+                default:
+                    _media.LayoutTransform = Transform.Identity;
+                    break;
+            }
+        }
+
+        public void UpdateTarget(Rectangle targetBounds, MonitorOrientation orientation, bool allowAudio, AppConfig cfg)
+        {
+            _targetBounds = targetBounds;
+            _orientation = orientation;
+            _allowAudio = allowAudio;
+            ApplyOrientationTransform();
+            if (cfg != null)
+            {
+                ApplySettings(cfg);
+            }
+            if (!_isClosed && _hwnd != IntPtr.Zero && Win32Interop.IsValidWindow(_hwnd))
+            {
+                _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd, _targetBounds);
+            }
         }
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -94,7 +151,6 @@ namespace LiteWall
             _isPlaying = false;
             _hwnd = IntPtr.Zero;
             _workerW = IntPtr.Zero;
-            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
 
             try
             {
@@ -116,18 +172,6 @@ namespace LiteWall
                     Dispatcher.BeginInvoke(new Action(handler));
                 }
             }
-        }
-
-        private void OnDisplaySettingsChanged(object sender, EventArgs e)
-        {
-            Dispatcher.BeginInvoke(new Action(() =>
-            {
-                if (_isClosed) return;
-                if (_hwnd != IntPtr.Zero && Win32Interop.IsValidWindow(_hwnd))
-                {
-                    _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd);
-                }
-            }));
         }
 
         private void OnMediaEnded(object sender, RoutedEventArgs e)
@@ -196,7 +240,7 @@ namespace LiteWall
 
                 if (_hwnd != IntPtr.Zero)
                 {
-                    _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd);
+                    _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd, _targetBounds);
                 }
 
                 if (startImmediately)
@@ -243,8 +287,10 @@ namespace LiteWall
                     break;
             }
 
-            _media.IsMuted = cfg.IsMuted;
-            _media.Volume = cfg.IsMuted ? 0.0 : cfg.Volume;
+            bool effectiveMute = cfg.IsMuted || !_allowAudio;
+            _media.IsMuted = effectiveMute;
+            _media.Volume = effectiveMute ? 0.0 : cfg.Volume;
+            ApplyOrientationTransform();
         }
 
         public void PauseVideo()
@@ -295,7 +341,7 @@ namespace LiteWall
                     }
                     if (_hwnd != IntPtr.Zero)
                     {
-                        _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd);
+                        _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd, _targetBounds);
                     }
                     _media.Play();
                     if (_savedPosition > TimeSpan.Zero)
@@ -315,7 +361,7 @@ namespace LiteWall
             if (_hwnd != IntPtr.Zero &&
                 (!Win32Interop.IsValidWindow(_workerW) || Win32Interop.GetWindowParent(_hwnd) != _workerW))
             {
-                _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd);
+                _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd, _targetBounds);
             }
 
             if (_isPlaying) return true;
@@ -355,7 +401,6 @@ namespace LiteWall
         public void CleanShutdown()
         {
             _allowClose = true;
-            SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             StopAndClear();
             if (!_isClosed)
             {

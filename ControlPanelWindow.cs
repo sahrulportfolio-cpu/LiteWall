@@ -28,6 +28,10 @@ namespace LiteWall
         private readonly Button _optimizeBtn;
         private readonly ComboBox _autoPauseCombo;
         private readonly ComboBox _stretchCombo;
+        private readonly ComboBox _monitorModeCombo;
+        private readonly TextBlock _monitorHintText;
+        private readonly TextBlock[] _monitorLabels = new TextBlock[AppConfig.MaxMonitors];
+        private readonly ComboBox[] _monitorOrientCombos = new ComboBox[AppConfig.MaxMonitors];
         private readonly Slider _volumeSlider;
         private readonly TextBlock _volumeLabel;
         private readonly CheckBox _muteCheck;
@@ -57,8 +61,8 @@ namespace LiteWall
             _onExitRequested = onExitRequested;
 
             Title = "LiteWall — Ultra-Light Live Wallpaper";
-            Width = 470;
-            Height = 625;
+            Width = 490;
+            Height = Math.Min(720, Math.Max(560, SystemParameters.WorkArea.Height - 40));
             ResizeMode = ResizeMode.CanMinimize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = BrushFromHex("#0F1218");
@@ -292,6 +296,89 @@ namespace LiteWall
             perfCard.Child = perfStack;
             root.Children.Add(perfCard);
 
+            // Multi-Monitor & Orientation Card (Max 3 monitors)
+            var monCard = CreateCard();
+            var monStack = new StackPanel();
+            monStack.Children.Add(new TextBlock
+            {
+                Text = "MULTI-MONITOR & ORIENTASI (MAKS. 3 LAYAR)",
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = BrushFromHex("#64748B"),
+                Margin = new Thickness(0, 0, 0, 10)
+            });
+
+            monStack.Children.Add(CreateLabel("Mode Multi-Monitor:"));
+            _monitorModeCombo = CreateComboBox(new[]
+            {
+                "Monitor Utama Saja (1 Layar)",
+                "Duplikat ke Semua Monitor (Maks. 3 Monitor)",
+                "Nyambung / Span ke Semua Monitor (Maks. 3 Monitor)"
+            });
+            _monitorModeCombo.SelectionChanged += (s, e) =>
+            {
+                if (_isUpdatingUi) return;
+                _config.MonitorMode = (MultiMonitorMode)_monitorModeCombo.SelectedIndex;
+                UpdateMonitorControlsState();
+                if (_onSettingsChanged != null) _onSettingsChanged();
+            };
+            monStack.Children.Add(_monitorModeCombo);
+
+            _monitorHintText = new TextBlock
+            {
+                Text = "",
+                FontSize = 11,
+                Foreground = BrushFromHex("#94A3B8"),
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 6, 0, 8)
+            };
+            monStack.Children.Add(_monitorHintText);
+
+            for (int i = 0; i < AppConfig.MaxMonitors; i++)
+            {
+                int slotIdx = i;
+                var row = new Grid { Margin = new Thickness(0, i == 0 ? 2 : 6, 0, 0) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(165) });
+
+                var lbl = new TextBlock
+                {
+                    Text = "Monitor " + (i + 1),
+                    FontSize = 11.5,
+                    Foreground = BrushFromHex("#CBD5E1"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(0, 0, 8, 0)
+                };
+                Grid.SetColumn(lbl, 0);
+                row.Children.Add(lbl);
+                _monitorLabels[i] = lbl;
+
+                var cb = CreateComboBox(new[]
+                {
+                    "Auto (Sesuai Layar)",
+                    "Landscape (0°)",
+                    "Portrait (90°)",
+                    "Portrait (-90°)"
+                });
+                cb.Height = 28;
+                cb.FontSize = 11.5;
+                cb.SelectionChanged += (s, e) =>
+                {
+                    if (_isUpdatingUi) return;
+                    _config.SetOrientation(slotIdx, (MonitorOrientation)cb.SelectedIndex);
+                    if (_onSettingsChanged != null) _onSettingsChanged();
+                };
+                Grid.SetColumn(cb, 1);
+                row.Children.Add(cb);
+                _monitorOrientCombos[i] = cb;
+
+                monStack.Children.Add(row);
+            }
+
+            monCard.Child = monStack;
+            root.Children.Add(monCard);
+
             // Footer Buttons
             var footerGrid = new Grid { Margin = new Thickness(0, 6, 0, 0) };
             footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -319,8 +406,77 @@ namespace LiteWall
 
             root.Children.Add(footerGrid);
 
-            Content = root;
+            Content = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = root
+            };
             SyncFromConfig();
+        }
+
+        public void RefreshMonitors()
+        {
+            _isUpdatingUi = true;
+            try
+            {
+                UpdateMonitorControlsState();
+            }
+            finally
+            {
+                _isUpdatingUi = false;
+            }
+        }
+
+        private void UpdateMonitorControlsState()
+        {
+            var monitors = Win32Interop.GetActiveMonitors(AppConfig.MaxMonitors);
+            int count = monitors.Length;
+
+            if (_config.MonitorMode == MultiMonitorMode.Span)
+            {
+                _monitorHintText.Text = count > 1
+                    ? string.Format("Terdeteksi {0} monitor. 1 video membentang nyambung melintasi semua layar (orientasi mengikuti Monitor 1).", count)
+                    : "Terdeteksi 1 monitor. Sambungkan monitor ke-2/ke-3 untuk mode Nyambung (Span).";
+            }
+            else if (_config.MonitorMode == MultiMonitorMode.Duplicate)
+            {
+                _monitorHintText.Text = count > 1
+                    ? string.Format("Terdeteksi {0} monitor. Video diduplikat ke tiap layar — atur Portrait/Landscape masing-masing monitor di bawah.", count)
+                    : "Terdeteksi 1 monitor. Sambungkan monitor ke-2/ke-3 untuk mode Duplikat.";
+            }
+            else
+            {
+                _monitorHintText.Text = string.Format("Terdeteksi {0} monitor. Hanya Monitor Utama yang menampilkan live wallpaper.", count);
+            }
+
+            for (int i = 0; i < AppConfig.MaxMonitors; i++)
+            {
+                bool exists = i < count;
+                if (exists)
+                {
+                    _monitorLabels[i].Text = monitors[i].DisplaySummary;
+                    _monitorLabels[i].Foreground = BrushFromHex("#E2E8F0");
+                }
+                else
+                {
+                    _monitorLabels[i].Text = "Monitor " + (i + 1) + " (Tidak terdeteksi)";
+                    _monitorLabels[i].Foreground = BrushFromHex("#64748B");
+                }
+
+                bool canEditOrient;
+                if (!exists)
+                    canEditOrient = false;
+                else if (_config.MonitorMode == MultiMonitorMode.Duplicate)
+                    canEditOrient = true;
+                else if (_config.MonitorMode == MultiMonitorMode.Span)
+                    canEditOrient = (i == 0);
+                else
+                    canEditOrient = monitors[i].IsPrimary || (count == 1 && i == 0);
+
+                _monitorOrientCombos[i].IsEnabled = canEditOrient;
+                _monitorOrientCombos[i].SelectedIndex = (int)_config.GetOrientation(i);
+            }
         }
 
         public void SyncFromConfig()
@@ -335,6 +491,8 @@ namespace LiteWall
 
                 _autoPauseCombo.SelectedIndex = (int)_config.AutoPause;
                 _stretchCombo.SelectedIndex = (int)_config.Stretch;
+                _monitorModeCombo.SelectedIndex = (int)_config.MonitorMode;
+                UpdateMonitorControlsState();
                 _muteCheck.IsChecked = _config.IsMuted;
                 _volumeSlider.Value = Math.Round(_config.Volume * 100);
                 _volumeSlider.IsEnabled = !_config.IsMuted;

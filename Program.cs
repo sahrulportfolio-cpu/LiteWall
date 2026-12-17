@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
@@ -14,8 +16,17 @@ namespace LiteWall
 {
     public class LiteWallApp : Application
     {
+        private struct HostSlot
+        {
+            public Rectangle Bounds;
+            public MonitorOrientation Orientation;
+            public bool AllowAudio;
+        }
+
         private AppConfig _config;
-        private WallpaperWindow _wallpaper;
+        private readonly List<WallpaperWindow> _wallpapers = new List<WallpaperWindow>();
+        private MonitorSlotInfo[] _monitors = new MonitorSlotInfo[0];
+        private MultiMonitorMode _activeMonitorMode = MultiMonitorMode.PrimaryOnly;
         private ControlPanelWindow _controlPanel; // Lazy-loaded & destroyed on close to save RAM
         private WinForms.NotifyIcon _trayIcon;
         private WinForms.ToolStripMenuItem _trayStatusItem;
@@ -25,6 +36,7 @@ namespace LiteWall
         private int _recoveryAttempts = 0;
         private TimeSpan _recoveryPosition = TimeSpan.Zero;
         private bool _hasActiveVideo = false;
+        private bool _wmpAvailable = true;
 
         // Event-driven Win32 hooks (zero polling overhead)
         private Win32Interop.WinEventDelegate _winEventDelegate;
@@ -53,6 +65,7 @@ namespace LiteWall
         {
             _startMinimized = startMinimized;
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            DispatcherUnhandledException += OnDispatcherUnhandledException;
         }
 
         protected override void OnStartup(StartupEventArgs e)
@@ -60,18 +73,24 @@ namespace LiteWall
             base.OnStartup(e);
 
             _config = ConfigManager.Load();
+            _wmpAvailable = Win32Interop.IsWindowsMediaPlayerAvailable();
 
-            // Create wallpaper window (kept hidden until a video is loaded so original wallpaper stays visible)
-            CreateWallpaperWindow();
+            // Create wallpaper window(s) (kept hidden until a video is loaded so original wallpaper stays visible)
+            RebuildWallpaperHosts(reloadVideo: false);
 
             SetupTrayIcon();
             StartShowUiListener();
 
+            if (!_wmpAvailable)
+            {
+                NotifyMissingMediaPlayer();
+            }
+
             // Load last video if available
-            if (!string.IsNullOrEmpty(_config.VideoPath) && File.Exists(_config.VideoPath))
+            if (_wmpAvailable && !string.IsNullOrEmpty(_config.VideoPath) && File.Exists(_config.VideoPath))
             {
                 _hasActiveVideo = true;
-                _wallpaper.LoadVideo(_config.VideoPath, _config, startImmediately: true);
+                LoadVideoOnAllHosts(_config.VideoPath, startImmediately: true, initialPosition: null);
             }
 
             // Only create & show Control Panel if NOT --minimized or no video configured
@@ -80,8 +99,9 @@ namespace LiteWall
                 ShowControlPanel();
             }
 
-            // Listen for Windows Lock / Unlock
+            // Listen for Windows Lock / Unlock & Monitor changes (plug/unplug, Portrait/Landscape rotation)
             SystemEvents.SessionSwitch += OnSessionSwitch;
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
             // Event-driven foreground / window resize / minimize hooks
             _winEventDelegate = OnWinEvent;
@@ -201,30 +221,191 @@ namespace LiteWall
             return CreateAppIcon();
         }
 
-        private void CreateWallpaperWindow()
+        private void NotifyMissingMediaPlayer()
         {
-            if (_wallpaper != null)
-            {
-                _wallpaper.MediaError -= OnMediaError;
-                _wallpaper.HostLost -= OnWallpaperHostLost;
-                if (!_wallpaper.IsClosed)
-                {
-                    _wallpaper.CleanShutdown();
-                }
-            }
+            const string msg =
+                "Komponen Windows Media Player (wmp.dll) tidak ditemukan di PC ini.\n\n" +
+                "Hal ini biasanya terjadi di Windows versi N/KN, LTSC, atau Windows yang sudah di-debloat.\n" +
+                "Cara mengatasinya:\n" +
+                "1. Buka Settings -> System -> Optional features (Windows 11) atau Apps -> Optional features (Windows 10).\n" +
+                "2. Klik 'Add an optional feature' lalu pasang 'Windows Media Player Legacy' (atau 'Media Feature Pack' untuk Windows N).\n" +
+                "3. Restart PC lalu jalankan LiteWall kembali.";
 
-            _wallpaper = new WallpaperWindow();
-            _wallpaper.MediaError += OnMediaError;
-            _wallpaper.HostLost += OnWallpaperHostLost;
+            if (!_startMinimized)
+            {
+                MessageBox.Show(msg, "LiteWall — Komponen Media Windows Tidak Ditemukan",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            else if (_trayIcon != null)
+            {
+                _trayIcon.ShowBalloonTip(5000, "LiteWall — Windows Media Player Tidak Ditemukan",
+                    "Pasang Windows Media Player Legacy / Media Feature Pack di Optional Features Windows.",
+                    WinForms.ToolTipIcon.Warning);
+            }
         }
 
-        private bool EnsureWallpaperWindow()
+        private HostSlot[] BuildTargetSlots()
         {
-            if (_wallpaper == null || !_wallpaper.IsHostAlive)
+            _monitors = Win32Interop.GetActiveMonitors(AppConfig.MaxMonitors);
+            if (_monitors.Length == 0)
             {
-                if (_wallpaper != null && _wallpaper.SavedPosition > TimeSpan.Zero)
-                    _recoveryPosition = _wallpaper.SavedPosition;
-                CreateWallpaperWindow();
+                return new[]
+                {
+                    new HostSlot
+                    {
+                        Bounds = WinForms.Screen.PrimaryScreen.Bounds,
+                        Orientation = _config.GetOrientation(0),
+                        AllowAudio = true
+                    }
+                };
+            }
+
+            if (_config.MonitorMode == MultiMonitorMode.PrimaryOnly || _monitors.Length == 1)
+            {
+                var primary = _monitors.FirstOrDefault(m => m.IsPrimary) ?? _monitors[0];
+                return new[]
+                {
+                    new HostSlot
+                    {
+                        Bounds = primary.Bounds,
+                        Orientation = _config.GetOrientation(primary.Index),
+                        AllowAudio = true
+                    }
+                };
+            }
+
+            if (_config.MonitorMode == MultiMonitorMode.Span)
+            {
+                return new[]
+                {
+                    new HostSlot
+                    {
+                        Bounds = Win32Interop.GetCombinedBounds(_monitors),
+                        Orientation = _config.GetOrientation(0),
+                        AllowAudio = true
+                    }
+                };
+            }
+
+            // Duplicate mode: up to 3 independent hosts, audio only on primary monitor
+            int audioIdx = Array.FindIndex(_monitors, m => m.IsPrimary);
+            if (audioIdx < 0) audioIdx = 0;
+
+            var slots = new HostSlot[_monitors.Length];
+            for (int i = 0; i < _monitors.Length; i++)
+            {
+                slots[i] = new HostSlot
+                {
+                    Bounds = _monitors[i].Bounds,
+                    Orientation = _config.GetOrientation(_monitors[i].Index),
+                    AllowAudio = (i == audioIdx)
+                };
+            }
+            return slots;
+        }
+
+        private bool AreAllHostsAlive()
+        {
+            if (_wallpapers.Count == 0) return false;
+            for (int i = 0; i < _wallpapers.Count; i++)
+            {
+                if (_wallpapers[i] == null || !_wallpapers[i].IsHostAlive)
+                    return false;
+            }
+            return true;
+        }
+
+        private bool AnyHostHasMedia()
+        {
+            for (int i = 0; i < _wallpapers.Count; i++)
+            {
+                if (_wallpapers[i] != null && _wallpapers[i].HasMedia)
+                    return true;
+            }
+            return false;
+        }
+
+        private bool AnyHostIsPlaying()
+        {
+            for (int i = 0; i < _wallpapers.Count; i++)
+            {
+                if (_wallpapers[i] != null && _wallpapers[i].IsPlaying)
+                    return true;
+            }
+            return false;
+        }
+
+        private TimeSpan GetBestSavedPosition()
+        {
+            for (int i = 0; i < _wallpapers.Count; i++)
+            {
+                if (_wallpapers[i] != null && _wallpapers[i].SavedPosition > TimeSpan.Zero)
+                    return _wallpapers[i].SavedPosition;
+            }
+            return _recoveryPosition;
+        }
+
+        private void CloseAllWallpaperHosts()
+        {
+            for (int i = 0; i < _wallpapers.Count; i++)
+            {
+                var w = _wallpapers[i];
+                if (w == null) continue;
+                w.MediaError -= OnMediaError;
+                w.HostLost -= OnWallpaperHostLost;
+                if (!w.IsClosed)
+                {
+                    w.CleanShutdown();
+                }
+            }
+            _wallpapers.Clear();
+        }
+
+        private void RebuildWallpaperHosts(bool reloadVideo, TimeSpan? resumePosition = null)
+        {
+            TimeSpan pos = resumePosition ?? GetBestSavedPosition();
+            CloseAllWallpaperHosts();
+
+            var slots = BuildTargetSlots();
+            _activeMonitorMode = _config.MonitorMode;
+
+            for (int i = 0; i < slots.Length; i++)
+            {
+                var w = new WallpaperWindow(slots[i].Bounds, slots[i].Orientation, slots[i].AllowAudio, i);
+                w.MediaError += OnMediaError;
+                w.HostLost += OnWallpaperHostLost;
+                _wallpapers.Add(w);
+            }
+
+            if (reloadVideo && _hasActiveVideo && !string.IsNullOrEmpty(_config.VideoPath) && File.Exists(_config.VideoPath))
+            {
+                bool shouldStayUnloaded = _autoPaused && _config.FreeVramOnPause;
+                if (shouldStayUnloaded)
+                {
+                    for (int i = 0; i < _wallpapers.Count; i++)
+                        _wallpapers[i].PrepareUnloadedVideo(_config.VideoPath, pos);
+                }
+                else
+                {
+                    LoadVideoOnAllHosts(_config.VideoPath, startImmediately: !_manualPaused && !_autoPaused, initialPosition: pos);
+                }
+            }
+        }
+
+        private void LoadVideoOnAllHosts(string path, bool startImmediately, TimeSpan? initialPosition)
+        {
+            for (int i = 0; i < _wallpapers.Count; i++)
+            {
+                _wallpapers[i].LoadVideo(path, _config, startImmediately: startImmediately, initialPosition: initialPosition);
+            }
+        }
+
+        private bool EnsureWallpaperWindows()
+        {
+            if (!AreAllHostsAlive())
+            {
+                _recoveryPosition = GetBestSavedPosition();
+                RebuildWallpaperHosts(reloadVideo: false);
                 return true;
             }
             return false;
@@ -233,9 +414,8 @@ namespace LiteWall
         private void OnWallpaperHostLost()
         {
             if (_isShuttingDown) return;
-            if (_wallpaper != null && _wallpaper.IsHostAlive) return;
-            if (_wallpaper != null && _wallpaper.SavedPosition > TimeSpan.Zero)
-                _recoveryPosition = _wallpaper.SavedPosition;
+            if (AreAllHostsAlive()) return;
+            _recoveryPosition = GetBestSavedPosition();
             ScheduleHostRecovery();
         }
 
@@ -273,7 +453,7 @@ namespace LiteWall
                 return;
             }
 
-            if (_wallpaper != null && _wallpaper.IsHostAlive && (!_hasActiveVideo || _wallpaper.HasMedia))
+            if (AreAllHostsAlive() && (!_hasActiveVideo || AnyHostHasMedia()))
             {
                 StopHostRecovery();
                 return;
@@ -288,24 +468,43 @@ namespace LiteWall
             }
 
             StopHostRecovery();
-            RecoverWallpaperHost();
+            RecoverWallpaperHosts();
             CheckAutoPauseState();
         }
 
-        private void RecoverWallpaperHost()
+        private void RecoverWallpaperHosts()
         {
-            CreateWallpaperWindow();
-            if (!_hasActiveVideo || string.IsNullOrEmpty(_config.VideoPath) || !File.Exists(_config.VideoPath))
-                return;
+            RebuildWallpaperHosts(reloadVideo: true, resumePosition: _recoveryPosition);
+        }
 
-            bool shouldStayUnloaded = _autoPaused && _config.FreeVramOnPause;
-            if (shouldStayUnloaded)
+        private void OnDisplaySettingsChanged(object sender, EventArgs e)
+        {
+            if (_isShuttingDown) return;
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
             {
-                _wallpaper.PrepareUnloadedVideo(_config.VideoPath, _recoveryPosition);
+                if (_isShuttingDown) return;
+                ApplyMonitorLayoutChanges();
+                if (_controlPanel != null)
+                {
+                    _controlPanel.RefreshMonitors();
+                }
+            }));
+        }
+
+        private void ApplyMonitorLayoutChanges()
+        {
+            var slots = BuildTargetSlots();
+            if (!AreAllHostsAlive() || slots.Length != _wallpapers.Count || _activeMonitorMode != _config.MonitorMode)
+            {
+                RebuildWallpaperHosts(reloadVideo: _hasActiveVideo, resumePosition: GetBestSavedPosition());
+                Win32Interop.RefreshDesktopWallpaper();
+                EvaluatePlaybackState();
+                return;
             }
-            else
+
+            for (int i = 0; i < _wallpapers.Count; i++)
             {
-                _wallpaper.LoadVideo(_config.VideoPath, _config, startImmediately: !_manualPaused && !_autoPaused, initialPosition: _recoveryPosition);
+                _wallpapers[i].UpdateTarget(slots[i].Bounds, slots[i].Orientation, slots[i].AllowAudio, _config);
             }
         }
 
@@ -321,13 +520,14 @@ namespace LiteWall
                 shouldPause = true;
                 reason = "Layar Terkunci";
             }
-            else if (!_hasActiveVideo && (_wallpaper == null || !_wallpaper.HasMedia))
+            else if (!_hasActiveVideo && !AnyHostHasMedia())
             {
                 shouldPause = false;
             }
             else
             {
-                shouldPause = Win32Interop.ShouldAutoPause(_config.AutoPause, _config.PauseOnBattery, out reason);
+                bool checkAllMonitors = _config.MonitorMode != MultiMonitorMode.PrimaryOnly;
+                shouldPause = Win32Interop.ShouldAutoPause(_config.AutoPause, _config.PauseOnBattery, checkAllMonitors, out reason);
             }
 
             if (shouldPause)
@@ -351,13 +551,13 @@ namespace LiteWall
         {
             if (_isShuttingDown) return;
 
-            if (_wallpaper == null || !_wallpaper.IsHostAlive)
+            if (!AreAllHostsAlive())
             {
                 if (_hasActiveVideo && !string.IsNullOrEmpty(_config.VideoPath) && File.Exists(_config.VideoPath))
                 {
                     if (Win32Interop.GetDesktopWorkerW() != IntPtr.Zero)
                     {
-                        RecoverWallpaperHost();
+                        RecoverWallpaperHosts();
                     }
                     else
                     {
@@ -368,22 +568,22 @@ namespace LiteWall
                 }
                 else
                 {
-                    EnsureWallpaperWindow();
+                    EnsureWallpaperWindows();
                 }
             }
 
             string statusLabel;
             bool playing = false;
 
-            if (!_wallpaper.HasMedia)
+            if (!AnyHostHasMedia())
             {
-                statusLabel = "Belum ada video";
-                _wallpaper.PauseVideo();
+                statusLabel = _wmpAvailable ? "Belum ada video" : "WMP tidak ditemukan";
+                for (int i = 0; i < _wallpapers.Count; i++) _wallpapers[i].PauseVideo();
             }
             else if (_manualPaused)
             {
                 statusLabel = "Paused (Manual)";
-                _wallpaper.PauseVideo();
+                for (int i = 0; i < _wallpapers.Count; i++) _wallpapers[i].PauseVideo();
             }
             else if (_autoPaused)
             {
@@ -393,23 +593,30 @@ namespace LiteWall
                 if (_config.FreeVramOnPause && pastDebounce)
                 {
                     statusLabel = "VRAM Freed (" + _autoPauseReason + ")";
-                    _wallpaper.UnloadForVram();
+                    for (int i = 0; i < _wallpapers.Count; i++) _wallpapers[i].UnloadForVram();
                 }
                 else
                 {
                     statusLabel = "Auto-Paused (" + _autoPauseReason + ")";
-                    _wallpaper.PauseVideo();
+                    for (int i = 0; i < _wallpapers.Count; i++) _wallpapers[i].PauseVideo();
                 }
             }
             else
             {
                 statusLabel = "Aktif";
-                if (!_wallpaper.ResumeVideo(_config))
+                bool allOk = true;
+                for (int i = 0; i < _wallpapers.Count; i++)
+                {
+                    if (!_wallpapers[i].ResumeVideo(_config))
+                        allOk = false;
+                }
+
+                if (!allOk)
                 {
                     if (_hasActiveVideo && Win32Interop.GetDesktopWorkerW() != IntPtr.Zero)
                     {
-                        RecoverWallpaperHost();
-                        playing = _wallpaper.IsPlaying;
+                        RecoverWallpaperHosts();
+                        playing = AnyHostIsPlaying();
                     }
                     else
                     {
@@ -455,24 +662,21 @@ namespace LiteWall
             _manualPaused = false;
             _recoveryPosition = TimeSpan.Zero;
             _hasActiveVideo = !string.IsNullOrEmpty(path) && File.Exists(path);
-            EnsureWallpaperWindow();
-            _wallpaper.LoadVideo(path, _config, startImmediately: !_autoPaused);
+            EnsureWallpaperWindows();
+            LoadVideoOnAllHosts(path, startImmediately: !_autoPaused, initialPosition: null);
             EvaluatePlaybackState();
         }
 
         private void OnSettingsChanged()
         {
             ConfigManager.Save(_config);
-            if (_wallpaper != null && _wallpaper.IsHostAlive)
-            {
-                _wallpaper.ApplySettings(_config);
-            }
+            ApplyMonitorLayoutChanges();
             CheckAutoPauseState();
         }
 
         private void ToggleManualPause()
         {
-            if (!_hasActiveVideo && (_wallpaper == null || !_wallpaper.HasMedia)) return;
+            if (!_hasActiveVideo && !AnyHostHasMedia()) return;
             _manualPaused = !_manualPaused;
             EvaluatePlaybackState();
         }
@@ -527,9 +731,11 @@ namespace LiteWall
 
             string srcPath = _config.VideoPath;
             bool stripAudio = _config.IsMuted;
-            var screen = WinForms.Screen.PrimaryScreen.Bounds;
-            int targetW = screen.Width;
-            int targetH = screen.Height;
+            Rectangle targetBounds = (_config.MonitorMode == MultiMonitorMode.Span && _monitors.Length > 1)
+                ? Win32Interop.GetCombinedBounds(_monitors)
+                : WinForms.Screen.PrimaryScreen.Bounds;
+            int targetW = targetBounds.Width;
+            int targetH = targetBounds.Height;
 
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -710,6 +916,7 @@ namespace LiteWall
                 try { if (_fallbackTimer != null) _fallbackTimer.Stop(); } catch { }
                 try { StopHostRecovery(); } catch { }
                 try { SystemEvents.SessionSwitch -= OnSessionSwitch; } catch { }
+                try { SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch { }
                 try { if (_showUiEvent != null) { _showUiEvent.Set(); _showUiEvent.Dispose(); _showUiEvent = null; } } catch { }
                 Win32Interop.UnhookEvent(_hookForeground);
                 Win32Interop.UnhookEvent(_hookMoveSize);
@@ -726,10 +933,7 @@ namespace LiteWall
                     try { _controlPanel.Close(); } catch { }
                     _controlPanel = null;
                 }
-                if (_wallpaper != null)
-                {
-                    _wallpaper.CleanShutdown();
-                }
+                CloseAllWallpaperHosts();
                 Win32Interop.RefreshDesktopWallpaper();
             }
 
@@ -779,6 +983,7 @@ namespace LiteWall
             try { if (_fallbackTimer != null) _fallbackTimer.Stop(); } catch { }
             try { StopHostRecovery(); } catch { }
             try { SystemEvents.SessionSwitch -= OnSessionSwitch; } catch { }
+            try { SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch { }
             try { if (_showUiEvent != null) { _showUiEvent.Set(); _showUiEvent.Dispose(); _showUiEvent = null; } } catch { }
 
             Win32Interop.UnhookEvent(_hookForeground);
@@ -798,15 +1003,66 @@ namespace LiteWall
                 _controlPanel = null;
             }
 
-            if (_wallpaper != null)
-            {
-                _wallpaper.CleanShutdown();
-            }
+            CloseAllWallpaperHosts();
 
             // Restore static desktop wallpaper cleanly
             Win32Interop.RefreshDesktopWallpaper();
 
             Shutdown();
+        }
+
+        private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+        {
+            LogCrash("DispatcherUnhandledException", e.Exception, showDialog: true);
+            e.Handled = true;
+        }
+
+        public static string WriteCrashLog(string source, Exception ex)
+        {
+            string logPath = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "LiteWall", "crash.log");
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(logPath));
+                var sb = new StringBuilder();
+                sb.AppendLine("============================================================");
+                sb.AppendLine("Timestamp : " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+                sb.AppendLine("Source    : " + source);
+                sb.AppendLine("Version   : " + System.Reflection.Assembly.GetExecutingAssembly().GetName().Version);
+                sb.AppendLine("OS        : " + Environment.OSVersion + " (64-bit OS: " + Environment.Is64BitOperatingSystem + ", 64-bit Proc: " + Environment.Is64BitProcess + ")");
+                sb.AppendLine(".NET CLR  : " + Environment.Version);
+                sb.AppendLine("WMP Ready : " + Win32Interop.IsWindowsMediaPlayerAvailable());
+                try
+                {
+                    var mons = Win32Interop.GetActiveMonitors(AppConfig.MaxMonitors);
+                    sb.AppendLine("Monitors  : " + string.Join(" | ", mons.Select(m => m.DisplaySummary)));
+                }
+                catch { }
+                sb.AppendLine("Exception : " + (ex != null ? ex.ToString() : "(null)"));
+                sb.AppendLine();
+                File.AppendAllText(logPath, sb.ToString(), Encoding.UTF8);
+            }
+            catch { }
+            return logPath;
+        }
+
+        private static void LogCrash(string source, Exception ex, bool showDialog)
+        {
+            string logPath = WriteCrashLog(source, ex);
+            if (!showDialog) return;
+
+            try
+            {
+                string detail = ex != null ? ex.Message : "Unknown error";
+                MessageBox.Show(
+                    "LiteWall mengalami error tak terduga:\n\n" + detail + "\n\n" +
+                    "Detail lengkap telah disimpan ke:\n" + logPath,
+                    "LiteWall — Error",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+            catch { }
         }
 
         private static Icon CreateAppIcon()
@@ -839,36 +1095,48 @@ namespace LiteWall
         [STAThread]
         public static void Main(string[] args)
         {
-            Win32Interop.EnableDpiAwareness();
-
-            bool createdNew;
-            using (var mutex = new Mutex(true, SingleInstanceMutexName, out createdNew))
+            AppDomain.CurrentDomain.UnhandledException += (s, ev) =>
             {
-                if (!createdNew)
+                LogCrash("AppDomain.UnhandledException", ev.ExceptionObject as Exception, showDialog: true);
+            };
+
+            try
+            {
+                Win32Interop.EnableDpiAwareness();
+
+                bool createdNew;
+                using (var mutex = new Mutex(true, SingleInstanceMutexName, out createdNew))
                 {
-                    // Signal the already-running instance to immediately open its Control Panel
-                    try
+                    if (!createdNew)
                     {
-                        using (var showEvt = EventWaitHandle.OpenExisting(ShowUiEventName))
+                        // Signal the already-running instance to immediately open its Control Panel
+                        try
                         {
-                            showEvt.Set();
+                            using (var showEvt = EventWaitHandle.OpenExisting(ShowUiEventName))
+                            {
+                                showEvt.Set();
+                                return;
+                            }
+                        }
+                        catch
+                        {
+                            MessageBox.Show(
+                                "LiteWall sudah berjalan di System Tray (cek ikon panah ^ di pojok kanan bawah taskbar).",
+                                "LiteWall",
+                                MessageBoxButton.OK,
+                                MessageBoxImage.Information);
                             return;
                         }
                     }
-                    catch
-                    {
-                        MessageBox.Show(
-                            "LiteWall sudah berjalan di System Tray (cek ikon panah ^ di pojok kanan bawah taskbar).",
-                            "LiteWall",
-                            MessageBoxButton.OK,
-                            MessageBoxImage.Information);
-                        return;
-                    }
-                }
 
-                bool startMinimized = args != null && args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
-                var app = new LiteWallApp(startMinimized);
-                app.Run();
+                    bool startMinimized = args != null && args.Any(a => a.Equals("--minimized", StringComparison.OrdinalIgnoreCase));
+                    var app = new LiteWallApp(startMinimized);
+                    app.Run();
+                }
+            }
+            catch (Exception ex)
+            {
+                LogCrash("Main", ex, showDialog: true);
             }
         }
     }
