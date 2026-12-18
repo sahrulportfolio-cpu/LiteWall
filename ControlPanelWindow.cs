@@ -254,7 +254,7 @@ namespace LiteWall
                 Foreground = ShadcnUi.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            var verBadge = ShadcnUi.CreateBadge("v2.5.0", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
+            var verBadge = ShadcnUi.CreateBadge("v2.5.1", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
             verBadge.Margin = new Thickness(8, 0, 0, 0);
             verBadge.VerticalAlignment = VerticalAlignment.Center;
             brandStack.Children.Add(verBadge);
@@ -1036,7 +1036,6 @@ namespace LiteWall
             cardsGrid.Children.Add(cpuCard);
 
             var ramCard = CreateMetricCard("RAM Usage", "hard-drive", ShadcnUi.Success, out ramVal, out ramSub, out ramLine);
-            ramVal.Text = "0.0 MB";
             Grid.SetColumn(ramCard, 2);
             cardsGrid.Children.Add(ramCard);
 
@@ -1263,16 +1262,21 @@ namespace LiteWall
             _perfCpuValue.Text = snap.CpuPercent.ToString("0.0", CultureInfo.InvariantCulture) + "%";
             _perfCpuSub.Text = string.Format("LiteWall.exe ({0} logical cores)", Environment.ProcessorCount);
 
-            _perfRamValue.Text = snap.RamWorkingSetMb.ToString("0.0", CultureInfo.InvariantCulture) + " MB";
-            _perfRamSub.Text = string.Format("Private: {0} MB (drops to ~5 MB in Tray)",
-                snap.RamPrivateMb.ToString("0.0", CultureInfo.InvariantCulture));
+            _perfRamValue.Text = snap.RamPercent.ToString("0.0", CultureInfo.InvariantCulture) + "%";
+            _perfRamSub.Text = snap.TotalSystemRamGb > 0
+                ? string.Format("{0} MB / {1} GB total (drops to ~5 MB in Tray)",
+                    snap.RamWorkingSetMb.ToString("0.0", CultureInfo.InvariantCulture),
+                    snap.TotalSystemRamGb.ToString("0.0", CultureInfo.InvariantCulture))
+                : string.Format("{0} MB Working Set", snap.RamWorkingSetMb.ToString("0.0", CultureInfo.InvariantCulture));
 
             if (snap.GpuCountersAvailable)
             {
                 _perfGpuValue.Text = snap.GpuPercent.ToString("0.0", CultureInfo.InvariantCulture) + "%";
-                _perfGpuSub.Text = string.Format("VRAM: {0} MB Dedicated • {1} MB Shared",
+                string engLabel = string.IsNullOrEmpty(snap.DominantGpuEngine) ? "" : (" (" + snap.DominantGpuEngine + ")");
+                _perfGpuSub.Text = string.Format("VRAM: {0} MB Ded • {1} MB Shared{2}",
                     snap.VramDedicatedMb.ToString("0.0", CultureInfo.InvariantCulture),
-                    snap.VramSharedMb.ToString("0.0", CultureInfo.InvariantCulture));
+                    snap.VramSharedMb.ToString("0.0", CultureInfo.InvariantCulture),
+                    engLabel);
                 _perfVramValue.Text = string.Format("{0} MB Ded / {1} MB Shared",
                     snap.VramDedicatedMb.ToString("0.0", CultureInfo.InvariantCulture),
                     snap.VramSharedMb.ToString("0.0", CultureInfo.InvariantCulture));
@@ -1292,12 +1296,11 @@ namespace LiteWall
                 (int)snap.Uptime.TotalHours, snap.Uptime.Minutes, snap.Uptime.Seconds);
 
             PushHistory(_cpuHistory, snap.CpuPercent);
-            PushHistory(_ramHistory, snap.RamWorkingSetMb);
+            PushHistory(_ramHistory, snap.RamPercent);
             PushHistory(_gpuHistory, snap.GpuPercent);
 
             UpdateSparkline(_perfCpuLine, _cpuHistory, 100.0);
-            double ramCeil = Math.Max(60.0, _ramHistory.Max() * 1.25);
-            UpdateSparkline(_perfRamLine, _ramHistory, ramCeil);
+            UpdateSparkline(_perfRamLine, _ramHistory, Math.Max(10.0, _ramHistory.Max() * 1.5));
             UpdateSparkline(_perfGpuLine, _gpuHistory, 100.0);
         }
 

@@ -8,9 +8,12 @@ namespace LiteWall
     public class ProcessMetricsSnapshot
     {
         public double CpuPercent { get; set; }
+        public double RamPercent { get; set; }
         public double RamWorkingSetMb { get; set; }
         public double RamPrivateMb { get; set; }
+        public double TotalSystemRamGb { get; set; }
         public double GpuPercent { get; set; }
+        public string DominantGpuEngine { get; set; }
         public double VramDedicatedMb { get; set; }
         public double VramSharedMb { get; set; }
         public bool GpuCountersAvailable { get; set; }
@@ -27,11 +30,13 @@ namespace LiteWall
     {
         private readonly int _pid;
         private readonly string _pidPrefix;
+        private readonly double _totalSystemRamMb;
         private TimeSpan _lastCpuTime;
         private DateTime _lastSampleUtc;
 
         private readonly object _gpuLock = new object();
-        private readonly List<PerformanceCounter> _gpuEngineCounters = new List<PerformanceCounter>();
+        private readonly List<KeyValuePair<string, PerformanceCounter>> _gpuEngineCounters =
+            new List<KeyValuePair<string, PerformanceCounter>>();
         private readonly List<PerformanceCounter> _vramDedicatedCounters = new List<PerformanceCounter>();
         private readonly List<PerformanceCounter> _vramSharedCounters = new List<PerformanceCounter>();
         private DateTime _lastCounterRefreshUtc = DateTime.MinValue;
@@ -41,6 +46,7 @@ namespace LiteWall
 
         public LiteWallPerformanceSampler()
         {
+            _totalSystemRamMb = Win32Interop.GetTotalPhysicalMemoryMb();
             using (var proc = Process.GetCurrentProcess())
             {
                 _pid = proc.Id;
@@ -74,6 +80,10 @@ namespace LiteWall
 
                     snap.RamWorkingSetMb = proc.WorkingSet64 / (1024.0 * 1024.0);
                     snap.RamPrivateMb = proc.PrivateMemorySize64 / (1024.0 * 1024.0);
+                    snap.TotalSystemRamGb = _totalSystemRamMb > 0 ? (_totalSystemRamMb / 1024.0) : 0.0;
+                    snap.RamPercent = _totalSystemRamMb > 0
+                        ? Math.Max(0.0, Math.Min(100.0, (snap.RamWorkingSetMb / _totalSystemRamMb) * 100.0))
+                        : 0.0;
                     snap.ThreadCount = proc.Threads.Count;
                     try { snap.Uptime = DateTime.Now - proc.StartTime; } catch { }
                 }
@@ -109,10 +119,32 @@ namespace LiteWall
 
                 lock (_gpuLock)
                 {
-                    double gpuSum = 0.0;
+                    // Exact Windows Task Manager GPU % formula:
+                    // Sum queues per engine type (3D, VideoDecode, Copy, etc.), then take MAX across engine types
+                    // (summing parallel hardware engines double/triple-counts GPU utilization).
+                    var byEngine = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
                     for (int i = 0; i < _gpuEngineCounters.Count; i++)
                     {
-                        try { gpuSum += _gpuEngineCounters[i].NextValue(); } catch { }
+                        try
+                        {
+                            string engType = _gpuEngineCounters[i].Key;
+                            double v = _gpuEngineCounters[i].Value.NextValue();
+                            double cur;
+                            byEngine.TryGetValue(engType, out cur);
+                            byEngine[engType] = cur + v;
+                        }
+                        catch { }
+                    }
+
+                    double maxGpu = 0.0;
+                    string domEngine = "";
+                    foreach (var kv in byEngine)
+                    {
+                        if (kv.Value > maxGpu)
+                        {
+                            maxGpu = kv.Value;
+                            domEngine = kv.Key;
+                        }
                     }
 
                     double dedBytes = 0.0;
@@ -127,7 +159,8 @@ namespace LiteWall
                         try { shBytes += _vramSharedCounters[i].NextValue(); } catch { }
                     }
 
-                    snap.GpuPercent = Math.Max(0.0, Math.Min(100.0, gpuSum));
+                    snap.GpuPercent = Math.Max(0.0, Math.Min(100.0, maxGpu));
+                    snap.DominantGpuEngine = domEngine;
                     snap.VramDedicatedMb = Math.Max(0.0, dedBytes / (1024.0 * 1024.0));
                     snap.VramSharedMb = Math.Max(0.0, shBytes / (1024.0 * 1024.0));
                     snap.GpuCountersAvailable = _gpuEngineCounters.Count > 0 || _vramDedicatedCounters.Count > 0;
@@ -140,9 +173,20 @@ namespace LiteWall
             }
         }
 
+        private static string ExtractEngineType(string instanceName)
+        {
+            const string marker = "engtype_";
+            int idx = instanceName.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0)
+            {
+                return instanceName.Substring(idx + marker.Length);
+            }
+            return "3D";
+        }
+
         private void RefreshGpuCounterInstances()
         {
-            var newEng = new List<PerformanceCounter>();
+            var newEng = new List<KeyValuePair<string, PerformanceCounter>>();
             var newDed = new List<PerformanceCounter>();
             var newSh = new List<PerformanceCounter>();
 
@@ -161,7 +205,7 @@ namespace LiteWall
                         {
                             var pc = new PerformanceCounter("GPU Engine", "Utilization Percentage", name, true);
                             pc.NextValue();
-                            newEng.Add(pc);
+                            newEng.Add(new KeyValuePair<string, PerformanceCounter>(ExtractEngineType(name), pc));
                         }
                         catch { }
                     }
@@ -209,7 +253,7 @@ namespace LiteWall
             {
                 if (_disposed)
                 {
-                    foreach (var c in newEng) { try { c.Dispose(); } catch { } }
+                    foreach (var c in newEng) { try { c.Value.Dispose(); } catch { } }
                     foreach (var c in newDed) { try { c.Dispose(); } catch { } }
                     foreach (var c in newSh) { try { c.Dispose(); } catch { } }
                     return;
@@ -223,7 +267,7 @@ namespace LiteWall
 
         private void DisposeGpuCountersLocked()
         {
-            foreach (var c in _gpuEngineCounters) { try { c.Dispose(); } catch { } }
+            foreach (var c in _gpuEngineCounters) { try { c.Value.Dispose(); } catch { } }
             foreach (var c in _vramDedicatedCounters) { try { c.Dispose(); } catch { } }
             foreach (var c in _vramSharedCounters) { try { c.Dispose(); } catch { } }
             _gpuEngineCounters.Clear();
