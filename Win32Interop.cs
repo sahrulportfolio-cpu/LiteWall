@@ -88,6 +88,7 @@ namespace LiteWall
         private const uint SWP_NOSIZE = 0x0001;
         private const uint SWP_NOMOVE = 0x0002;
         private const uint SWP_NOACTIVATE = 0x0010;
+        private const uint SWP_SHOWWINDOW = 0x0040;
         private static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
         private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
 
@@ -325,21 +326,29 @@ namespace LiteWall
             return hwnd != IntPtr.Zero ? GetAncestor(hwnd, GA_PARENT) : IntPtr.Zero;
         }
 
-        private static IntPtr FindDesktopWorkerW(IntPtr progman, bool requireSeparateWorkerW, out bool isRaisedDesktop24H2)
+        private static IntPtr FindDesktopWorkerW(IntPtr progman, out bool isRaisedDesktop24H2)
         {
             isRaisedDesktop24H2 = false;
             IntPtr workerw = IntPtr.Zero;
 
             // Classic Windows 10 & Windows 11 22H2/23H2:
-            // SHELLDLL_DefView is inside a top-level WorkerW, and the wallpaper WorkerW is its sibling.
+            // After 0x052C, Windows moves SHELLDLL_DefView OUT of Progman into a top-level WorkerW,
+            // and spawns a second top-level WorkerW immediately after it for the wallpaper.
+            // IMPORTANT: NEVER look for a top-level sibling WorkerW when topHandle == progman!
+            // On Windows 11 24H2+ (or when animations are off), SHELLDLL_DefView stays inside Progman,
+            // and FindWindowEx(0, progman, "WorkerW", 0) returns an unrelated hidden system WorkerW!
             EnumWindows((topHandle, topParamHandle) =>
             {
                 IntPtr shellDefView = FindWindowEx(topHandle, IntPtr.Zero, "SHELLDLL_DefView", null);
                 if (shellDefView != IntPtr.Zero)
                 {
-                    if (!requireSeparateWorkerW || topHandle != progman)
+                    if (topHandle != progman)
                     {
-                        workerw = FindWindowEx(IntPtr.Zero, topHandle, "WorkerW", null);
+                        IntPtr candidate = FindWindowEx(IntPtr.Zero, topHandle, "WorkerW", null);
+                        if (candidate != IntPtr.Zero && IsWindowVisible(candidate))
+                        {
+                            workerw = candidate;
+                        }
                     }
                     return false;
                 }
@@ -381,12 +390,20 @@ namespace LiteWall
                 IntPtr progman = FindWindow("Progman", null);
                 if (progman == IntPtr.Zero) return "Progman=0 (Desktop shell not found)";
 
+                IntPtr progDef = FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+                IntPtr progChildW = FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
                 bool isRaised;
                 IntPtr host = GetDesktopHost(out isRaised);
+                RECT hr;
+                string hostRect = GetWindowRect(host, out hr)
+                    ? string.Format("{0}x{1}@{2},{3}", hr.Width, hr.Height, hr.Left, hr.Top)
+                    : "?";
+
                 string mode = isRaised
                     ? "Win11 24H2+ Raised Desktop (Progman + WS_EX_LAYERED)"
                     : (host == progman ? "Progman Fallback (Animations off / no WorkerW)" : "Classic Top-Level WorkerW");
-                return string.Format("{0} [Progman=0x{1:X}, Host=0x{2:X}]", mode, progman.ToInt64(), host.ToInt64());
+                return string.Format("{0} [Progman=0x{1:X}, Host=0x{2:X}, Vis={3}, Rect={4}, ProgDef=0x{5:X}, ProgChildW=0x{6:X}]",
+                    mode, progman.ToInt64(), host.ToInt64(), IsWindowVisible(host), hostRect, progDef.ToInt64(), progChildW.ToInt64());
             }
             catch (Exception ex)
             {
@@ -401,7 +418,7 @@ namespace LiteWall
             if (progman == IntPtr.Zero) return IntPtr.Zero;
 
             // Reuse existing desktop host without repeatedly sending 0x052C to Progman
-            IntPtr existing = FindDesktopWorkerW(progman, requireSeparateWorkerW: true, isRaisedDesktop24H2: out isRaisedDesktop24H2);
+            IntPtr existing = FindDesktopWorkerW(progman, out isRaisedDesktop24H2);
             if (existing != IntPtr.Zero && IsWindow(existing))
                 return existing;
 
@@ -410,7 +427,7 @@ namespace LiteWall
             SendMessageTimeout(progman, 0x052C, new UIntPtr(0xD), new IntPtr(0x1), SMTO_NORMAL, 1000, out result);
             SendMessageTimeout(progman, 0x052C, UIntPtr.Zero, IntPtr.Zero, SMTO_NORMAL, 1000, out result);
 
-            IntPtr host = FindDesktopWorkerW(progman, requireSeparateWorkerW: false, isRaisedDesktop24H2: out isRaisedDesktop24H2);
+            IntPtr host = FindDesktopWorkerW(progman, out isRaisedDesktop24H2);
             return host != IntPtr.Zero ? host : progman;
         }
 
@@ -541,7 +558,7 @@ namespace LiteWall
             {
                 IntPtr shellDefView = FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
                 IntPtr insertAfter = shellDefView != IntPtr.Zero ? shellDefView : HWND_BOTTOM;
-                SetWindowPos(hwnd, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                SetWindowPos(hwnd, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             }
 
             return host;
