@@ -97,9 +97,10 @@ namespace LiteWall
             _config = ConfigManager.Load();
             _library = LibraryManager.Load(_config.VideoPath);
             _wmpAvailable = Win32Interop.IsWindowsMediaPlayerAvailable();
-            LogEvent("Startup", string.Format("v{0} | {1} | WMP={2} | Glass={3} | WinTransparency={4}",
+            LogEvent("Startup", string.Format("v{0} | {1} | GPU={2} | WMP={3} | Glass={4} | WinTransparency={5}",
                 System.Reflection.Assembly.GetExecutingAssembly().GetName().Version,
                 GetWindowsFriendlyVersion(),
+                GetGpuDisplayNames(),
                 _wmpAvailable,
                 _config.EnableGlassmorphism,
                 Win32Interop.IsWindowsTransparencyEnabled()));
@@ -445,6 +446,7 @@ namespace LiteWall
         {
             if (_isShuttingDown) return;
             if (AreAllHostsAlive()) return;
+            LogEvent("HostLost", "Wallpaper host window lost — scheduling recovery");
             _recoveryPosition = GetBestSavedPosition();
             ScheduleHostRecovery();
         }
@@ -504,6 +506,7 @@ namespace LiteWall
 
         private void RecoverWallpaperHosts()
         {
+            LogEvent("Recovery", "Rebuilding wallpaper host(s) after host loss");
             RebuildWallpaperHosts(reloadVideo: true, resumePosition: _recoveryPosition);
         }
 
@@ -982,6 +985,7 @@ namespace LiteWall
                 }
                 catch (Exception ex)
                 {
+                    LogEvent("Optimize", "FFmpeg failed: " + ex.Message);
                     Dispatcher.BeginInvoke(new Action(() =>
                     {
                         _isOptimizing = false;

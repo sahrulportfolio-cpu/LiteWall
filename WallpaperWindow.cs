@@ -22,6 +22,7 @@ namespace LiteWall
         private DesktopRenderMode _renderMode = DesktopRenderMode.Auto;
         private bool _usingOverlayFallback = false;
         private bool _usingSoftwareRender = false;
+        private string _lastAttachLog = null;
         private bool _allowAudio = true;
         private bool _isPlaying = false;
         private bool _hasMedia = false;
@@ -157,6 +158,8 @@ namespace LiteWall
             {
                 _workerW = IntPtr.Zero;
                 Win32Interop.ConfigureUniversalOverlay(_hwnd, _targetBounds);
+                LogAttachOnce(string.Format("{0} attached Mode={1} Path=UniversalOverlay Bounds={2}x{3}@{4},{5}",
+                    Title, _renderMode, _targetBounds.Width, _targetBounds.Height, _targetBounds.Left, _targetBounds.Top));
             }
             else
             {
@@ -169,15 +172,22 @@ namespace LiteWall
                     var src = HwndSource.FromHwnd(_hwnd);
                     if (src != null) src.AddHook(OverlayWndProc);
                     Win32Interop.ConfigureUniversalOverlay(_hwnd, _targetBounds);
-                    LiteWallApp.LogEvent("Attach", Title + " WorkerW failed -> auto-fallback to UniversalOverlay");
+                    LogAttachOnce(Title + " WorkerW failed -> auto-fallback to UniversalOverlay");
                 }
                 else
                 {
-                    LiteWallApp.LogEvent("Attach", string.Format("{0} attached Mode={1} Software={2} WorkerW=0x{3:X} Bounds={4}x{5}@{6},{7}",
+                    LogAttachOnce(string.Format("{0} attached Mode={1} Software={2} WorkerW=0x{3:X} Bounds={4}x{5}@{6},{7}",
                         Title, _renderMode, _usingSoftwareRender, _workerW.ToInt64(),
                         _targetBounds.Width, _targetBounds.Height, _targetBounds.Left, _targetBounds.Top));
                 }
             }
+        }
+
+        private void LogAttachOnce(string message)
+        {
+            if (string.Equals(_lastAttachLog, message, StringComparison.Ordinal)) return;
+            _lastAttachLog = message;
+            LiteWallApp.LogEvent("Attach", message);
         }
 
         private void ApplyOrientationTransform()
