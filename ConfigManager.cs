@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using Microsoft.Win32;
 
 namespace LiteWall
@@ -243,6 +245,132 @@ namespace LiteWall
             {
                 // Ignore registry permission errors
             }
+        }
+    }
+
+    public class LibraryItem
+    {
+        public string FilePath { get; set; }
+        public bool IsFavorite { get; set; }
+        public DateTime AddedUtc { get; set; }
+
+        public string DisplayTitle
+        {
+            get
+            {
+                try
+                {
+                    string name = Path.GetFileNameWithoutExtension(FilePath);
+                    if (string.IsNullOrWhiteSpace(name)) return FilePath ?? "Video";
+                    return name.Replace('-', ' ').Replace('_', ' ');
+                }
+                catch
+                {
+                    return FilePath ?? "Video";
+                }
+            }
+        }
+    }
+
+    public static class LibraryManager
+    {
+        private static readonly string LibraryDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LiteWall");
+        private static readonly string LibraryPath = Path.Combine(LibraryDir, "library.tsv");
+
+        public static List<LibraryItem> Load(string seedVideoPath)
+        {
+            var items = new List<LibraryItem>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                if (File.Exists(LibraryPath))
+                {
+                    foreach (var raw in File.ReadAllLines(LibraryPath))
+                    {
+                        if (string.IsNullOrWhiteSpace(raw) || raw.StartsWith("#")) continue;
+                        var parts = raw.Split('\t');
+                        if (parts.Length < 1) continue;
+
+                        string path = parts[0].Trim();
+                        if (string.IsNullOrEmpty(path) || !File.Exists(path)) continue;
+                        string full = Path.GetFullPath(path);
+                        if (!seen.Add(full)) continue;
+
+                        bool fav = parts.Length >= 2 && parts[1].Trim() == "1";
+                        DateTime added = DateTime.UtcNow;
+                        if (parts.Length >= 3)
+                        {
+                            long ticks;
+                            if (long.TryParse(parts[2].Trim(), out ticks))
+                                added = new DateTime(ticks, DateTimeKind.Utc);
+                        }
+
+                        items.Add(new LibraryItem
+                        {
+                            FilePath = full,
+                            IsFavorite = fav,
+                            AddedUtc = added
+                        });
+                    }
+                }
+            }
+            catch { }
+
+            if (!string.IsNullOrWhiteSpace(seedVideoPath) && File.Exists(seedVideoPath))
+            {
+                string fullSeed = Path.GetFullPath(seedVideoPath);
+                if (seen.Add(fullSeed))
+                {
+                    items.Insert(0, new LibraryItem
+                    {
+                        FilePath = fullSeed,
+                        IsFavorite = false,
+                        AddedUtc = DateTime.UtcNow
+                    });
+                    Save(items);
+                }
+            }
+
+            return items;
+        }
+
+        public static void Save(IEnumerable<LibraryItem> items)
+        {
+            try
+            {
+                Directory.CreateDirectory(LibraryDir);
+                var lines = new List<string> { "# LiteWall Video Library (Path<TAB>Favorite<TAB>AddedTicks)" };
+                foreach (var item in items)
+                {
+                    if (item == null || string.IsNullOrWhiteSpace(item.FilePath)) continue;
+                    lines.Add(string.Format("{0}\t{1}\t{2}",
+                        item.FilePath,
+                        item.IsFavorite ? "1" : "0",
+                        item.AddedUtc.Ticks));
+                }
+                File.WriteAllLines(LibraryPath, lines);
+            }
+            catch { }
+        }
+
+        public static LibraryItem AddOrGet(List<LibraryItem> items, string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return null;
+            string full = Path.GetFullPath(filePath);
+            var existing = items.FirstOrDefault(i => string.Equals(i.FilePath, full, StringComparison.OrdinalIgnoreCase));
+            if (existing != null) return existing;
+
+            var item = new LibraryItem
+            {
+                FilePath = full,
+                IsFavorite = false,
+                AddedUtc = DateTime.UtcNow
+            };
+            items.Insert(0, item);
+            Save(items);
+            return item;
         }
     }
 }

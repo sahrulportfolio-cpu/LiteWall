@@ -24,6 +24,7 @@ namespace LiteWall
         }
 
         private AppConfig _config;
+        private List<LibraryItem> _library = new List<LibraryItem>();
         private readonly List<WallpaperWindow> _wallpapers = new List<WallpaperWindow>();
         private MonitorSlotInfo[] _monitors = new MonitorSlotInfo[0];
         private MultiMonitorMode _activeMonitorMode = MultiMonitorMode.PrimaryOnly;
@@ -73,6 +74,7 @@ namespace LiteWall
             base.OnStartup(e);
 
             _config = ConfigManager.Load();
+            _library = LibraryManager.Load(_config.VideoPath);
             _wmpAvailable = Win32Interop.IsWindowsMediaPlayerAvailable();
 
             // Create wallpaper window(s) (kept hidden until a video is loaded so original wallpaper stays visible)
@@ -659,6 +661,10 @@ namespace LiteWall
             StopHostRecovery();
             _config.VideoPath = path;
             ConfigManager.Save(_config);
+            if (!string.IsNullOrEmpty(path) && File.Exists(path))
+            {
+                LibraryManager.AddOrGet(_library, path);
+            }
             _manualPaused = false;
             _recoveryPosition = TimeSpan.Zero;
             _hasActiveVideo = !string.IsNullOrEmpty(path) && File.Exists(path);
@@ -702,10 +708,11 @@ namespace LiteWall
             return null;
         }
 
-        private void OptimizeCurrentVideo()
+        private void OptimizeCurrentVideo(string requestedPath)
         {
             if (_isOptimizing) return;
-            if (string.IsNullOrEmpty(_config.VideoPath) || !File.Exists(_config.VideoPath))
+            string srcPath = !string.IsNullOrEmpty(requestedPath) ? requestedPath : _config.VideoPath;
+            if (string.IsNullOrEmpty(srcPath) || !File.Exists(srcPath))
             {
                 MessageBox.Show("Pilih video terlebih dahulu sebelum mengoptimalkan.", "LiteWall",
                     MessageBoxButton.OK, MessageBoxImage.Information);
@@ -727,9 +734,8 @@ namespace LiteWall
             }
 
             _isOptimizing = true;
-            if (_controlPanel != null) _controlPanel.SetOptimizeBusy(true, "Mengoptimalkan...");
+            if (_controlPanel != null) _controlPanel.SetOptimizeBusy(true, "⏳ Mengoptimalkan...");
 
-            string srcPath = _config.VideoPath;
             bool stripAudio = _config.IsMuted;
             Rectangle targetBounds = (_config.MonitorMode == MultiMonitorMode.Span && _monitors.Length > 1)
                 ? Win32Interop.GetCombinedBounds(_monitors)
@@ -823,6 +829,7 @@ namespace LiteWall
             {
                 _controlPanel = new ControlPanelWindow(
                     _config,
+                    _library,
                     OnVideoSelected,
                     OnSettingsChanged,
                     ToggleManualPause,

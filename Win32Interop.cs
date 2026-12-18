@@ -125,6 +125,83 @@ namespace LiteWall
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool FreeLibrary(IntPtr hModule);
 
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr hObject);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+        private static extern int SHCreateItemFromParsingName(
+            [MarshalAs(UnmanagedType.LPWStr)] string pszPath,
+            IntPtr pbc,
+            ref Guid riid,
+            [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SIZE
+        {
+            public int cx;
+            public int cy;
+        }
+
+        [ComImport]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        [Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
+        private interface IShellItemImageFactory
+        {
+            [PreserveSig]
+            int GetImage(SIZE size, int flags, out IntPtr phbm);
+        }
+
+        private const int SIIGBF_RESIZETOFIT = 0x00;
+        private const int SIIGBF_BIGGERSIZEOK = 0x01;
+        private const int SIIGBF_THUMBNAILONLY = 0x08;
+
+        /// <summary>
+        /// Extracts a native Windows Shell thumbnail (HBITMAP) for a video file.
+        /// Caller must call DeleteThumbnailHandle(hBitmap) after creating a BitmapSource.
+        /// </summary>
+        public static IntPtr ExtractVideoThumbnailHBitmap(string filePath, int width, int height)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || !System.IO.File.Exists(filePath))
+                return IntPtr.Zero;
+
+            IShellItemImageFactory factory = null;
+            try
+            {
+                Guid iid = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
+                int hr = SHCreateItemFromParsingName(filePath, IntPtr.Zero, ref iid, out factory);
+                if (hr != 0 || factory == null)
+                    return IntPtr.Zero;
+
+                IntPtr hBitmap;
+                var size = new SIZE { cx = width, cy = height };
+                hr = factory.GetImage(size, SIIGBF_BIGGERSIZEOK | SIIGBF_THUMBNAILONLY, out hBitmap);
+                if (hr != 0 || hBitmap == IntPtr.Zero)
+                {
+                    hr = factory.GetImage(size, SIIGBF_RESIZETOFIT, out hBitmap);
+                }
+                return hr == 0 ? hBitmap : IntPtr.Zero;
+            }
+            catch
+            {
+                return IntPtr.Zero;
+            }
+            finally
+            {
+                if (factory != null)
+                {
+                    try { Marshal.ReleaseComObject(factory); } catch { }
+                }
+            }
+        }
+
+        public static void DeleteThumbnailHandle(IntPtr hBitmap)
+        {
+            if (hBitmap != IntPtr.Zero)
+            {
+                try { DeleteObject(hBitmap); } catch { }
+            }
+        }
+
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
 
