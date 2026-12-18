@@ -27,6 +27,7 @@ namespace LiteWall
             Favorites,
             Discover,
             Monitors,
+            Performance,
             Settings
         }
 
@@ -60,6 +61,7 @@ namespace LiteWall
         private readonly Button _navFavoritesBtn;
         private readonly Button _navDiscoverBtn;
         private readonly Button _navMonitorsBtn;
+        private readonly Button _navPerformanceBtn;
         private readonly Button _navSettingsBtn;
         private readonly TextBlock _libCountBadgeText;
         private readonly Button _sidePauseBtn;
@@ -68,7 +70,31 @@ namespace LiteWall
         private readonly Grid _galleryPage;
         private readonly Grid _discoverPage;
         private readonly ScrollViewer _monitorsPage;
+        private readonly ScrollViewer _performancePage;
         private readonly ScrollViewer _settingsPage;
+
+        // Performance Monitor (Mini Task Manager for LiteWall)
+        private LiteWallPerformanceSampler _perfSampler;
+        private System.Windows.Threading.DispatcherTimer _perfTimer;
+        private bool _perfSamplingBusy = false;
+        private readonly Queue<double> _cpuHistory = new Queue<double>();
+        private readonly Queue<double> _ramHistory = new Queue<double>();
+        private readonly Queue<double> _gpuHistory = new Queue<double>();
+        private readonly TextBlock _perfCpuValue;
+        private readonly TextBlock _perfCpuSub;
+        private readonly Polyline _perfCpuLine;
+        private readonly TextBlock _perfRamValue;
+        private readonly TextBlock _perfRamSub;
+        private readonly Polyline _perfRamLine;
+        private readonly TextBlock _perfGpuValue;
+        private readonly TextBlock _perfGpuSub;
+        private readonly Polyline _perfGpuLine;
+        private readonly TextBlock _perfPidValue;
+        private readonly TextBlock _perfThreadsValue;
+        private readonly TextBlock _perfUptimeValue;
+        private readonly TextBlock _perfVramValue;
+        private readonly TextBlock _perfEngineValue;
+        private readonly TextBlock _perfStatusValue;
 
         // Gallery elements
         private readonly TextBlock _galleryTitleText;
@@ -228,7 +254,7 @@ namespace LiteWall
                 Foreground = ShadcnUi.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            var verBadge = ShadcnUi.CreateBadge("v2.4.1", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
+            var verBadge = ShadcnUi.CreateBadge("v2.5.0", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
             verBadge.Margin = new Thickness(8, 0, 0, 0);
             verBadge.VerticalAlignment = VerticalAlignment.Center;
             brandStack.Children.Add(verBadge);
@@ -342,10 +368,15 @@ namespace LiteWall
             _navMonitorsBtn = CreateSidebarNavButton("monitor", "Monitors", out dummyB3);
             _navMonitorsBtn.Click += (s, e) => SwitchPage(NavPage.Monitors);
 
+            TextBlock dummyB5;
+            _navPerformanceBtn = CreateSidebarNavButton("activity", "Performance", out dummyB5);
+            _navPerformanceBtn.Click += (s, e) => SwitchPage(NavPage.Performance);
+
             _navSettingsBtn = CreateSidebarNavButton("settings", "Settings", out dummyB4);
             _navSettingsBtn.Click += (s, e) => SwitchPage(NavPage.Settings);
 
             topSide.Children.Add(_navMonitorsBtn);
+            topSide.Children.Add(_navPerformanceBtn);
             topSide.Children.Add(_navSettingsBtn);
 
             var topSideScroll = new ScrollViewer
@@ -447,7 +478,17 @@ namespace LiteWall
             _monitorsPage.Visibility = Visibility.Collapsed;
             centerHost.Children.Add(_monitorsPage);
 
-            // PAGE 4: SETTINGS (Full-width 2-column shadcn bento grid)
+            // PAGE 4: PERFORMANCE MONITOR (Mini Task Manager for LiteWall only)
+            _performancePage = BuildPerformancePage(
+                out _perfCpuValue, out _perfCpuSub, out _perfCpuLine,
+                out _perfRamValue, out _perfRamSub, out _perfRamLine,
+                out _perfGpuValue, out _perfGpuSub, out _perfGpuLine,
+                out _perfPidValue, out _perfThreadsValue, out _perfUptimeValue,
+                out _perfVramValue, out _perfEngineValue, out _perfStatusValue);
+            _performancePage.Visibility = Visibility.Collapsed;
+            centerHost.Children.Add(_performancePage);
+
+            // PAGE 5: SETTINGS (Full-width 2-column shadcn bento grid)
             _settingsPage = BuildSettingsPage(
                 out _autoPauseCombo,
                 out _stretchCombo,
@@ -499,6 +540,7 @@ namespace LiteWall
 
             SyncFromConfig();
             SwitchPage(NavPage.Library);
+            Closed += (s, e) => StopPerformanceMonitor();
         }
 
         // ==================== PAGE BUILDERS ====================
@@ -932,6 +974,356 @@ namespace LiteWall
             root.Children.Add(cols);
             scroll.Content = root;
             return scroll;
+        }
+
+        private ScrollViewer BuildPerformancePage(
+            out TextBlock cpuVal, out TextBlock cpuSub, out Polyline cpuLine,
+            out TextBlock ramVal, out TextBlock ramSub, out Polyline ramLine,
+            out TextBlock gpuVal, out TextBlock gpuSub, out Polyline gpuLine,
+            out TextBlock pidVal, out TextBlock threadsVal, out TextBlock uptimeVal,
+            out TextBlock vramVal, out TextBlock engineVal, out TextBlock statusVal)
+        {
+            var scroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            var root = new StackPanel { Margin = new Thickness(24, 20, 24, 24) };
+
+            var header = new Grid { Margin = new Thickness(0, 0, 0, 18) };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var hStack = new StackPanel();
+            hStack.Children.Add(new TextBlock
+            {
+                Text = "Performance Monitor",
+                FontSize = 21,
+                FontWeight = FontWeights.Bold,
+                Foreground = ShadcnUi.TextPrimary
+            });
+            hStack.Children.Add(new TextBlock
+            {
+                Text = "Real-time CPU, RAM, and GPU/VRAM usage consumed exclusively by LiteWall.exe.",
+                FontSize = 12.5,
+                Foreground = ShadcnUi.TextSecondary,
+                Margin = new Thickness(0, 4, 0, 0)
+            });
+            Grid.SetColumn(hStack, 0);
+            header.Children.Add(hStack);
+
+            var trimBtn = ShadcnUi.CreateButton("Trim RAM Now", "zap", ShadcnUi.Elevated, ShadcnUi.TextPrimary, ShadcnUi.MutedBg, ShadcnUi.Border, 34, 8, 14);
+            trimBtn.VerticalAlignment = VerticalAlignment.Center;
+            trimBtn.Click += (s, e) =>
+            {
+                Win32Interop.TrimMemory();
+                TriggerPerformanceSample();
+            };
+            Grid.SetColumn(trimBtn, 1);
+            header.Children.Add(trimBtn);
+            root.Children.Add(header);
+
+            // Top 3 Metric Cards (CPU, RAM, GPU/VGA)
+            var cardsGrid = new Grid { Margin = new Thickness(0, 0, 0, 16) };
+            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
+            cardsGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var cpuCard = CreateMetricCard("CPU Usage", "cpu", ShadcnUi.Accent, out cpuVal, out cpuSub, out cpuLine);
+            Grid.SetColumn(cpuCard, 0);
+            cardsGrid.Children.Add(cpuCard);
+
+            var ramCard = CreateMetricCard("RAM Usage", "hard-drive", ShadcnUi.Success, out ramVal, out ramSub, out ramLine);
+            ramVal.Text = "0.0 MB";
+            Grid.SetColumn(ramCard, 2);
+            cardsGrid.Children.Add(ramCard);
+
+            var gpuCard = CreateMetricCard("GPU / VGA Usage", "activity", ShadcnUi.Warning, out gpuVal, out gpuSub, out gpuLine);
+            Grid.SetColumn(gpuCard, 4);
+            cardsGrid.Children.Add(gpuCard);
+
+            root.Children.Add(cardsGrid);
+
+            // Bottom 2-column detail cards
+            var detailCols = new Grid();
+            detailCols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
+            detailCols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+            detailCols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var procCard = ShadcnUi.CreateCard(18, 12);
+            var pStack = new StackPanel();
+            pStack.Children.Add(CreateCardHeading("LiteWall Process Details", "Live telemetry for this instance only"));
+
+            var kvGrid = new Grid { Margin = new Thickness(0, 14, 0, 0) };
+            kvGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            kvGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            for (int r = 0; r < 6; r++) kvGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            statusVal = AddKvRow(kvGrid, 0, "Playback State", "Ready");
+            vramVal = AddKvRow(kvGrid, 1, "GPU Memory (VRAM)", "Sampling...");
+            engineVal = AddKvRow(kvGrid, 2, "Desktop Engine", _config.RenderMode.ToString());
+            pidVal = AddKvRow(kvGrid, 3, "Process ID (PID)", "—");
+            threadsVal = AddKvRow(kvGrid, 4, "Active Threads", "—");
+            uptimeVal = AddKvRow(kvGrid, 5, "Session Uptime", "00:00:00");
+
+            pStack.Children.Add(kvGrid);
+            procCard.Child = pStack;
+            Grid.SetColumn(procCard, 0);
+            detailCols.Children.Add(procCard);
+
+            var tipsCard = ShadcnUi.CreateCard(18, 12);
+            var tStack = new StackPanel();
+            tStack.Children.Add(CreateCardHeading("How LiteWall Stays Ultra-Light", "Why numbers drop even lower in System Tray"));
+            tStack.Children.Add(new TextBlock
+            {
+                Text = "• While this Control Panel window is open, WPF keeps the gallery UI and thumbnails in RAM.\n\n" +
+                       "• Clicking 'Tray' (Hide to System Tray) destroys this entire UI window and trims memory down to ~5 MB RAM.\n\n" +
+                       "• When you launch a fullscreen game, Auto-Pause + Free VRAM unloads the video decoder for 0% GPU usage.\n\n" +
+                       "• This Performance Monitor only polls while you are viewing this tab — zero background overhead.",
+                FontSize = 12,
+                Foreground = ShadcnUi.TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 19,
+                Margin = new Thickness(0, 12, 0, 14)
+            });
+
+            var hideNowBtn = ShadcnUi.CreateButton("Hide to Tray (~5 MB RAM)", "minimize-2", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.Hex("#2D214A"), ShadcnUi.AccentBorder, 34, 8, 14);
+            hideNowBtn.Click += (s, e) => Close();
+            tStack.Children.Add(hideNowBtn);
+
+            tipsCard.Child = tStack;
+            Grid.SetColumn(tipsCard, 2);
+            detailCols.Children.Add(tipsCard);
+
+            root.Children.Add(detailCols);
+            scroll.Content = root;
+            return scroll;
+        }
+
+        private static Border CreateMetricCard(
+            string title, string lucideIcon, Brush accent,
+            out TextBlock valueText, out TextBlock subText, out Polyline sparkline)
+        {
+            var card = ShadcnUi.CreateCard(16, 12);
+            var st = new StackPanel();
+
+            var top = new Grid();
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            top.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            top.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 12,
+                FontWeight = FontWeights.Medium,
+                Foreground = ShadcnUi.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            var iconWrap = new Border
+            {
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(7),
+                Background = ShadcnUi.Elevated,
+                BorderBrush = ShadcnUi.Border,
+                BorderThickness = new Thickness(1),
+                Child = LucideIcons.Create(lucideIcon, 14, accent)
+            };
+            Grid.SetColumn(iconWrap, 1);
+            top.Children.Add(iconWrap);
+            st.Children.Add(top);
+
+            valueText = new TextBlock
+            {
+                Text = "0.0%",
+                FontSize = 26,
+                FontWeight = FontWeights.Bold,
+                Foreground = ShadcnUi.TextPrimary,
+                Margin = new Thickness(0, 10, 0, 2)
+            };
+            st.Children.Add(valueText);
+
+            subText = new TextBlock
+            {
+                Text = "Sampling...",
+                FontSize = 11,
+                Foreground = ShadcnUi.TextMuted,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            st.Children.Add(subText);
+
+            var graphHost = new Border
+            {
+                Height = 52,
+                Background = ShadcnUi.Bg,
+                BorderBrush = ShadcnUi.Border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(6, 6, 6, 4),
+                ClipToBounds = true
+            };
+            sparkline = new Polyline
+            {
+                Stroke = accent,
+                StrokeThickness = 2,
+                StrokeLineJoin = PenLineJoin.Round,
+                Stretch = Stretch.None
+            };
+            var canvas = new Canvas { Height = 40, Width = 220 };
+            canvas.Children.Add(sparkline);
+            graphHost.Child = new Viewbox { Stretch = Stretch.Fill, Child = canvas };
+            st.Children.Add(graphHost);
+
+            card.Child = st;
+            return card;
+        }
+
+        private static TextBlock AddKvRow(Grid grid, int row, string label, string initialValue)
+        {
+            var lbl = new TextBlock
+            {
+                Text = label,
+                FontSize = 12,
+                Foreground = ShadcnUi.TextSecondary,
+                Margin = new Thickness(0, row == 0 ? 0 : 9, 12, 0)
+            };
+            Grid.SetRow(lbl, row);
+            Grid.SetColumn(lbl, 0);
+            grid.Children.Add(lbl);
+
+            var val = new TextBlock
+            {
+                Text = initialValue,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ShadcnUi.TextPrimary,
+                TextAlignment = TextAlignment.Right,
+                Margin = new Thickness(0, row == 0 ? 0 : 9, 0, 0)
+            };
+            Grid.SetRow(val, row);
+            Grid.SetColumn(val, 1);
+            grid.Children.Add(val);
+            return val;
+        }
+
+        private void StartPerformanceMonitor()
+        {
+            if (_perfSampler == null)
+                _perfSampler = new LiteWallPerformanceSampler();
+
+            if (_perfTimer == null)
+            {
+                _perfTimer = new System.Windows.Threading.DispatcherTimer
+                {
+                    Interval = TimeSpan.FromSeconds(1)
+                };
+                _perfTimer.Tick += (s, e) => TriggerPerformanceSample();
+            }
+            _perfTimer.Start();
+            TriggerPerformanceSample();
+        }
+
+        private void StopPerformanceMonitor()
+        {
+            if (_perfTimer != null)
+                _perfTimer.Stop();
+
+            if (_perfSampler != null)
+            {
+                _perfSampler.Dispose();
+                _perfSampler = null;
+            }
+            _perfSamplingBusy = false;
+        }
+
+        private void TriggerPerformanceSample()
+        {
+            if (_perfSamplingBusy || _perfSampler == null) return;
+            _perfSamplingBusy = true;
+            var sampler = _perfSampler;
+
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                ProcessMetricsSnapshot snap = null;
+                try { snap = sampler.Sample(); } catch { }
+
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _perfSamplingBusy = false;
+                    if (snap == null || _currentPage != NavPage.Performance) return;
+                    ApplyPerformanceSnapshot(snap);
+                }));
+            });
+        }
+
+        private void ApplyPerformanceSnapshot(ProcessMetricsSnapshot snap)
+        {
+            _perfCpuValue.Text = snap.CpuPercent.ToString("0.0", CultureInfo.InvariantCulture) + "%";
+            _perfCpuSub.Text = string.Format("LiteWall.exe ({0} logical cores)", Environment.ProcessorCount);
+
+            _perfRamValue.Text = snap.RamWorkingSetMb.ToString("0.0", CultureInfo.InvariantCulture) + " MB";
+            _perfRamSub.Text = string.Format("Private: {0} MB (drops to ~5 MB in Tray)",
+                snap.RamPrivateMb.ToString("0.0", CultureInfo.InvariantCulture));
+
+            if (snap.GpuCountersAvailable)
+            {
+                _perfGpuValue.Text = snap.GpuPercent.ToString("0.0", CultureInfo.InvariantCulture) + "%";
+                _perfGpuSub.Text = string.Format("VRAM: {0} MB Dedicated • {1} MB Shared",
+                    snap.VramDedicatedMb.ToString("0.0", CultureInfo.InvariantCulture),
+                    snap.VramSharedMb.ToString("0.0", CultureInfo.InvariantCulture));
+                _perfVramValue.Text = string.Format("{0} MB Ded / {1} MB Shared",
+                    snap.VramDedicatedMb.ToString("0.0", CultureInfo.InvariantCulture),
+                    snap.VramSharedMb.ToString("0.0", CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                _perfGpuValue.Text = "0.0%";
+                _perfGpuSub.Text = "GPU idle or counter warming up...";
+                _perfVramValue.Text = "0.0 MB (Idle / Unloaded)";
+            }
+
+            _perfStatusValue.Text = _statusText.Text;
+            _perfEngineValue.Text = _config.RenderMode.ToString();
+            _perfPidValue.Text = snap.ProcessId.ToString();
+            _perfThreadsValue.Text = snap.ThreadCount.ToString();
+            _perfUptimeValue.Text = string.Format("{0:D2}:{1:D2}:{2:D2}",
+                (int)snap.Uptime.TotalHours, snap.Uptime.Minutes, snap.Uptime.Seconds);
+
+            PushHistory(_cpuHistory, snap.CpuPercent);
+            PushHistory(_ramHistory, snap.RamWorkingSetMb);
+            PushHistory(_gpuHistory, snap.GpuPercent);
+
+            UpdateSparkline(_perfCpuLine, _cpuHistory, 100.0);
+            double ramCeil = Math.Max(60.0, _ramHistory.Max() * 1.25);
+            UpdateSparkline(_perfRamLine, _ramHistory, ramCeil);
+            UpdateSparkline(_perfGpuLine, _gpuHistory, 100.0);
+        }
+
+        private static void PushHistory(Queue<double> q, double val)
+        {
+            q.Enqueue(val);
+            while (q.Count > 30) q.Dequeue();
+        }
+
+        private static void UpdateSparkline(Polyline line, Queue<double> values, double maxVal)
+        {
+            var pts = new PointCollection();
+            int n = values.Count;
+            if (n == 0) { line.Points = pts; return; }
+            double w = 220.0;
+            double h = 38.0;
+            int idx = 0;
+            foreach (double v in values)
+            {
+                double x = n == 1 ? w : (idx * (w / Math.Max(1, n - 1)));
+                double norm = Math.Max(0.0, Math.Min(1.0, v / Math.Max(1.0, maxVal)));
+                double y = h - (norm * (h - 4.0)) - 2.0;
+                pts.Add(new System.Windows.Point(x, y));
+                idx++;
+            }
+            line.Points = pts;
         }
 
         private ScrollViewer BuildSettingsPage(
@@ -1441,13 +1833,20 @@ namespace LiteWall
             _inspectorPanel.Visibility = isGallery ? Visibility.Visible : Visibility.Collapsed;
             _discoverPage.Visibility = (page == NavPage.Discover) ? Visibility.Visible : Visibility.Collapsed;
             _monitorsPage.Visibility = (page == NavPage.Monitors) ? Visibility.Visible : Visibility.Collapsed;
+            _performancePage.Visibility = (page == NavPage.Performance) ? Visibility.Visible : Visibility.Collapsed;
             _settingsPage.Visibility = (page == NavPage.Settings) ? Visibility.Visible : Visibility.Collapsed;
 
             SetSidebarNavActive(_navLibraryBtn, page == NavPage.Library);
             SetSidebarNavActive(_navFavoritesBtn, page == NavPage.Favorites);
             SetSidebarNavActive(_navDiscoverBtn, page == NavPage.Discover);
             SetSidebarNavActive(_navMonitorsBtn, page == NavPage.Monitors);
+            SetSidebarNavActive(_navPerformanceBtn, page == NavPage.Performance);
             SetSidebarNavActive(_navSettingsBtn, page == NavPage.Settings);
+
+            if (page == NavPage.Performance)
+                StartPerformanceMonitor();
+            else
+                StopPerformanceMonitor();
 
             if (isGallery)
             {
