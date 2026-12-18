@@ -222,7 +222,7 @@ namespace LiteWall
                 Foreground = ShadcnUi.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            var verBadge = ShadcnUi.CreateBadge("v2.3.1", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
+            var verBadge = ShadcnUi.CreateBadge("v2.3.2", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
             verBadge.Margin = new Thickness(8, 0, 0, 0);
             verBadge.VerticalAlignment = VerticalAlignment.Center;
             brandStack.Children.Add(verBadge);
@@ -1105,11 +1105,33 @@ namespace LiteWall
             optimizeBtn.Click += (s, e) => { if (_onOptimizeRequested != null) _onOptimizeRequested(_config.VideoPath); };
             toolsStack.Children.Add(optimizeBtn);
 
+            var diagRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            diagRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
+            diagRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            diagRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var reportBtn = ShadcnUi.CreateButton(
+                "Report Bug (Copy Log)", "bug", ShadcnUi.Elevated, ShadcnUi.TextPrimary, ShadcnUi.MutedBg, ShadcnUi.Border, 34, 8, 14);
+            reportBtn.ToolTip = "Copies system diagnostics & crash.log to clipboard and opens GitHub Issues";
+            reportBtn.Click += (s, e) =>
+            {
+                LiteWallApp.CopyDiagnosticsAndOpenIssue("[Bug] LiteWall issue", "Settings -> Report Bug", null);
+                MessageBox.Show(this,
+                    "Diagnostics & crash log copied to clipboard!\n\nGitHub Issues has been opened in your browser — press Ctrl+V if needed and submit your report.",
+                    "LiteWall — Bug Report Ready",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information);
+            };
+            Grid.SetColumn(reportBtn, 0);
+            diagRow.Children.Add(reportBtn);
+
             var logBtn = ShadcnUi.CreateButton(
-                "Open Diagnostics Folder", "folder-open", ShadcnUi.Elevated, ShadcnUi.TextSecondary, ShadcnUi.MutedBg, ShadcnUi.Border, 34, 8, 14);
-            logBtn.Margin = new Thickness(0, 0, 0, 12);
+                "Log Folder", "folder-open", ShadcnUi.Elevated, ShadcnUi.TextSecondary, ShadcnUi.MutedBg, ShadcnUi.Border, 34, 8, 14);
             logBtn.Click += (s, e) => OpenAppDataFolder();
-            toolsStack.Children.Add(logBtn);
+            Grid.SetColumn(logBtn, 2);
+            diagRow.Children.Add(logBtn);
+
+            toolsStack.Children.Add(diagRow);
 
             toolsStack.Children.Add(CreateDivider(2));
 

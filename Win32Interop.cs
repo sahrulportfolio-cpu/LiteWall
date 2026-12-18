@@ -374,6 +374,26 @@ namespace LiteWall
             return GetDesktopHost(out isRaised);
         }
 
+        public static string GetDesktopHostDiagnostics()
+        {
+            try
+            {
+                IntPtr progman = FindWindow("Progman", null);
+                if (progman == IntPtr.Zero) return "Progman=0 (Desktop shell not found)";
+
+                bool isRaised;
+                IntPtr host = GetDesktopHost(out isRaised);
+                string mode = isRaised
+                    ? "Win11 24H2+ Raised Desktop (Progman + WS_EX_LAYERED)"
+                    : (host == progman ? "Progman Fallback (Animations off / no WorkerW)" : "Classic Top-Level WorkerW");
+                return string.Format("{0} [Progman=0x{1:X}, Host=0x{2:X}]", mode, progman.ToInt64(), host.ToInt64());
+            }
+            catch (Exception ex)
+            {
+                return "Error: " + ex.Message;
+            }
+        }
+
         private static IntPtr GetDesktopHost(out bool isRaisedDesktop24H2)
         {
             isRaisedDesktop24H2 = false;

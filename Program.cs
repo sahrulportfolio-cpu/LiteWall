@@ -58,6 +58,7 @@ namespace LiteWall
 
         private const string ShowUiEventName = @"Local\LiteWall_ShowUI_Event";
         private const string SingleInstanceMutexName = @"Local\LiteWall_SingleInstance_Mutex";
+        private const string GitHubNewIssueUrl = "https://github.com/sahrulportfolio-cpu/LiteWall/issues/new";
 
         private string _lastStatusLabel = "Ready";
         private bool _lastIsPlaying = false;
@@ -1024,6 +1025,111 @@ namespace LiteWall
             e.Handled = true;
         }
 
+        private static string GetWindowsFriendlyVersion()
+        {
+            try
+            {
+                using (var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                {
+                    if (key != null)
+                    {
+                        string product = (key.GetValue("ProductName") as string) ?? "Windows";
+                        string displayVer = (key.GetValue("DisplayVersion") as string) ?? (key.GetValue("ReleaseId") as string) ?? "";
+                        string build = (key.GetValue("CurrentBuildNumber") as string) ?? "";
+                        int buildNum;
+                        if (int.TryParse(build, out buildNum) && buildNum >= 22000 && product.Contains("Windows 10"))
+                        {
+                            product = product.Replace("Windows 10", "Windows 11");
+                        }
+                        return string.Format("{0} {1} (Build {2})", product, displayVer, build).Trim();
+                    }
+                }
+            }
+            catch { }
+            return Environment.OSVersion.ToString();
+        }
+
+        public static string BuildDiagnosticReport(string source, Exception ex)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("### LiteWall Diagnostic Report");
+            sb.AppendLine("```text");
+            sb.AppendLine("Timestamp    : " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine("Source       : " + (source ?? "UserReport"));
+            sb.AppendLine("Version      : " + System.Reflection.Assembly.GetExecutingAssembly().GetName().Version);
+            sb.AppendLine("OS           : " + GetWindowsFriendlyVersion());
+            sb.AppendLine("Architecture : 64-bit OS=" + Environment.Is64BitOperatingSystem + ", 64-bit Process=" + Environment.Is64BitProcess);
+            sb.AppendLine(".NET CLR     : " + Environment.Version);
+            sb.AppendLine("WMP Ready    : " + Win32Interop.IsWindowsMediaPlayerAvailable());
+            sb.AppendLine("Desktop Host : " + Win32Interop.GetDesktopHostDiagnostics());
+            try
+            {
+                var cfg = ConfigManager.Load();
+                sb.AppendLine("Monitor Mode : " + cfg.MonitorMode + " (FreeVRAM=" + cfg.FreeVramOnPause + ", AutoPause=" + cfg.AutoPause + ")");
+            }
+            catch { }
+            try
+            {
+                var mons = Win32Interop.GetActiveMonitors(AppConfig.MaxMonitors);
+                sb.AppendLine("Monitors     : " + string.Join(" | ", mons.Select(m => m.DisplaySummary)));
+            }
+            catch { }
+
+            if (ex != null)
+            {
+                sb.AppendLine("Exception    : " + ex.ToString());
+            }
+            else
+            {
+                try
+                {
+                    string logPath = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                        "LiteWall", "crash.log");
+                    if (File.Exists(logPath))
+                    {
+                        string content = File.ReadAllText(logPath, Encoding.UTF8);
+                        if (content.Length > 2000)
+                            content = "...(truncated)...\n" + content.Substring(content.Length - 2000);
+                        sb.AppendLine("--- Recent crash.log ---");
+                        sb.AppendLine(content.Trim());
+                    }
+                    else
+                    {
+                        sb.AppendLine("Crash Log    : (none)");
+                    }
+                }
+                catch { }
+            }
+            sb.AppendLine("```");
+            return sb.ToString();
+        }
+
+        public static void CopyDiagnosticsAndOpenIssue(string titleHint, string source, Exception ex)
+        {
+            string report = BuildDiagnosticReport(source, ex);
+            try { Clipboard.SetText(report); } catch { }
+
+            string issueTitle = string.IsNullOrWhiteSpace(titleHint)
+                ? "[Bug] LiteWall issue"
+                : titleHint;
+            string prefillBody =
+                "**Describe what happened:**\n" +
+                "(e.g. wallpaper not showing, audio only, crash on startup, etc.)\n\n" +
+                "**Diagnostics (already copied to your clipboard — press Ctrl+V below if truncated):**\n\n" +
+                (report.Length <= 1400 ? report : "(Press Ctrl+V here to paste full diagnostics)");
+
+            string url = GitHubNewIssueUrl
+                + "?title=" + Uri.EscapeDataString(issueTitle)
+                + "&body=" + Uri.EscapeDataString(prefillBody);
+
+            try
+            {
+                Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+            }
+            catch { }
+        }
+
         public static string WriteCrashLog(string source, Exception ex)
         {
             string logPath = Path.Combine(
@@ -1034,20 +1140,7 @@ namespace LiteWall
                 Directory.CreateDirectory(Path.GetDirectoryName(logPath));
                 var sb = new StringBuilder();
                 sb.AppendLine("============================================================");
-                sb.AppendLine("Timestamp : " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
-                sb.AppendLine("Source    : " + source);
-                sb.AppendLine("Version   : " + System.Reflection.Assembly.GetExecutingAssembly().GetName().Version);
-                sb.AppendLine("OS        : " + Environment.OSVersion + " (64-bit OS: " + Environment.Is64BitOperatingSystem + ", 64-bit Proc: " + Environment.Is64BitProcess + ")");
-                sb.AppendLine(".NET CLR  : " + Environment.Version);
-                sb.AppendLine("WMP Ready : " + Win32Interop.IsWindowsMediaPlayerAvailable());
-                try
-                {
-                    var mons = Win32Interop.GetActiveMonitors(AppConfig.MaxMonitors);
-                    sb.AppendLine("Monitors  : " + string.Join(" | ", mons.Select(m => m.DisplaySummary)));
-                }
-                catch { }
-                sb.AppendLine("Exception : " + (ex != null ? ex.ToString() : "(null)"));
-                sb.AppendLine();
+                sb.AppendLine(BuildDiagnosticReport(source, ex));
                 File.AppendAllText(logPath, sb.ToString(), Encoding.UTF8);
             }
             catch { }
@@ -1062,12 +1155,19 @@ namespace LiteWall
             try
             {
                 string detail = ex != null ? ex.Message : "Unknown error";
-                MessageBox.Show(
+                var res = MessageBox.Show(
                     "LiteWall encountered an unexpected error:\n\n" + detail + "\n\n" +
-                    "Full diagnostics saved to:\n" + logPath,
+                    "Diagnostics saved to:\n" + logPath + "\n\n" +
+                    "Click YES to copy the crash log and open a GitHub Bug Report.",
                     "LiteWall — Error",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Error);
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Error,
+                    MessageBoxResult.Yes);
+
+                if (res == MessageBoxResult.Yes)
+                {
+                    CopyDiagnosticsAndOpenIssue("[Crash] " + detail, source, ex);
+                }
             }
             catch { }
         }
