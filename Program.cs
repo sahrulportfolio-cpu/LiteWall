@@ -251,7 +251,7 @@ namespace LiteWall
 
         private HostSlot[] BuildTargetSlots()
         {
-            _monitors = Win32Interop.GetActiveMonitors(AppConfig.MaxMonitors);
+            _monitors = Win32Interop.GetActiveMonitors(AppConfig.MaxMonitors, _config.MonitorOrder);
             if (_monitors.Length == 0)
             {
                 return new[]
@@ -292,7 +292,7 @@ namespace LiteWall
                 };
             }
 
-            // Duplicate mode: up to 3 independent hosts, audio only on primary monitor
+            // Duplicate mode: up to 4 independent hosts, audio only on primary monitor
             int audioIdx = Array.FindIndex(_monitors, m => m.IsPrimary);
             if (audioIdx < 0) audioIdx = 0;
 

@@ -80,6 +80,7 @@ namespace LiteWall
         private const int WS_POPUP = unchecked((int)0x80000000);
         private const int WS_EX_TRANSPARENT = 0x00000020;
         private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WS_EX_APPWINDOW = 0x00040000;
         private const int WS_EX_LAYERED = 0x00080000;
         private const int WS_EX_NOACTIVATE = 0x08000000;
         private const uint LWA_ALPHA = 0x00000002;
@@ -655,7 +656,7 @@ namespace LiteWall
             return false;
         }
 
-        public static MonitorSlotInfo[] GetActiveMonitors(int maxCount = AppConfig.MaxMonitors)
+        public static MonitorSlotInfo[] GetActiveMonitors(int maxCount = AppConfig.MaxMonitors, IList<string> preferredOrder = null)
         {
             var screens = Screen.AllScreens;
             if (screens == null || screens.Length == 0)
@@ -672,7 +673,7 @@ namespace LiteWall
                 };
             }
 
-            // Sort left-to-right, then top-to-bottom so Monitor 1..3 matches physical desk layout
+            // Sort left-to-right, then top-to-bottom so Monitor 1..4 matches physical desk layout by default
             var ordered = screens
                 .OrderBy(s => s.Bounds.Left)
                 .ThenBy(s => s.Bounds.Top)
@@ -691,6 +692,28 @@ namespace LiteWall
                 ordered = selected;
             }
 
+            // Apply custom user drag-and-drop display order if configured
+            if (preferredOrder != null && preferredOrder.Count > 0)
+            {
+                var custom = new List<Screen>();
+                for (int p = 0; p < preferredOrder.Count; p++)
+                {
+                    string dev = preferredOrder[p];
+                    var match = ordered.FirstOrDefault(s =>
+                        string.Equals(s.DeviceName, dev, StringComparison.OrdinalIgnoreCase));
+                    if (match != null && !custom.Contains(match))
+                    {
+                        custom.Add(match);
+                    }
+                }
+                foreach (var s in ordered)
+                {
+                    if (!custom.Contains(s))
+                        custom.Add(s);
+                }
+                ordered = custom;
+            }
+
             var result = new MonitorSlotInfo[ordered.Count];
             for (int i = 0; i < ordered.Count; i++)
             {
@@ -703,6 +726,126 @@ namespace LiteWall
                 };
             }
             return result;
+        }
+
+        public static void PositionTopmostOverlay(IntPtr hwnd, int x, int y, int width, int height)
+        {
+            if (!IsValidWindow(hwnd)) return;
+            int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+            exStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+            exStyle &= ~WS_EX_APPWINDOW;
+            SetWindowLong(hwnd, GWL_EXSTYLE, exStyle);
+            SetWindowPos(hwnd, new IntPtr(-1), x, y, width, height,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct AccentPolicy
+        {
+            public int AccentState;
+            public int AccentFlags;
+            public uint GradientColor;
+            public int AnimationId;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WindowCompositionAttributeData
+        {
+            public int Attribute;
+            public IntPtr Data;
+            public int SizeOfData;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
+
+        private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+        private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
+        private const int DWMWA_SYSTEMBACKDROP_TYPE = 38;
+        private const int WCA_ACCENT_POLICY = 19;
+
+        /// <summary>
+        /// Enables or disables native Windows 11 Acrylic / Windows 10 Blur-Behind glassmorphism on a WPF window.
+        /// </summary>
+        public static void ApplyGlassmorphism(IntPtr hwnd, bool enable)
+        {
+            if (!IsValidWindow(hwnd)) return;
+
+            try
+            {
+                int darkMode = 1;
+                DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkMode, sizeof(int));
+
+                int roundCorner = 2; // DWMWCP_ROUND
+                DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref roundCorner, sizeof(int));
+            }
+            catch { }
+
+            bool appliedWin11Backdrop = false;
+            try
+            {
+                if (GetWindowsBuildNumber() >= 22621)
+                {
+                    int backdrop = enable ? 3 : 1; // 3 = DWMSBT_TRANSIENTWINDOW (Acrylic), 1 = DWMSBT_NONE
+                    int hr = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
+                    if (hr == 0) appliedWin11Backdrop = true;
+                }
+            }
+            catch { }
+
+            // Windows 10 fallback (or explicit disable cleanup)
+            if (!appliedWin11Backdrop || !enable)
+            {
+                try
+                {
+                    var accent = new AccentPolicy
+                    {
+                        AccentState = enable ? 4 : 0, // 4 = ACCENT_ENABLE_ACRYLICBLURBEHIND, 0 = ACCENT_DISABLED
+                        AccentFlags = enable ? 2 : 0,
+                        GradientColor = enable ? 0x990B0909u : 0u, // ABGR dark translucent tint
+                        AnimationId = 0
+                    };
+                    int size = Marshal.SizeOf(accent);
+                    IntPtr ptr = Marshal.AllocHGlobal(size);
+                    try
+                    {
+                        Marshal.StructureToPtr(accent, ptr, false);
+                        var data = new WindowCompositionAttributeData
+                        {
+                            Attribute = WCA_ACCENT_POLICY,
+                            SizeOfData = size,
+                            Data = ptr
+                        };
+                        SetWindowCompositionAttribute(hwnd, ref data);
+                    }
+                    finally
+                    {
+                        Marshal.FreeHGlobal(ptr);
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private static int GetWindowsBuildNumber()
+        {
+            try
+            {
+                using (var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                {
+                    if (key != null)
+                    {
+                        string b = key.GetValue("CurrentBuildNumber") as string;
+                        int num;
+                        if (int.TryParse(b, out num)) return num;
+                    }
+                }
+            }
+            catch { }
+            return Environment.OSVersion.Version.Build;
         }
 
         public static Rectangle GetCombinedBounds(MonitorSlotInfo[] monitors)

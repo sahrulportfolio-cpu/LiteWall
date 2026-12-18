@@ -23,8 +23,8 @@ namespace LiteWall
     public enum MultiMonitorMode
     {
         PrimaryOnly = 0, // Single primary monitor
-        Duplicate = 1,   // Same video duplicated on up to 3 monitors
-        Span = 2         // Single continuous video spanning up to 3 monitors
+        Duplicate = 1,   // Same video duplicated on up to 4 monitors
+        Span = 2         // Single continuous video spanning up to 4 monitors
     }
 
     public enum MonitorOrientation
@@ -44,18 +44,20 @@ namespace LiteWall
 
     public class AppConfig
     {
-        public const int MaxMonitors = 3;
+        public const int MaxMonitors = 4;
 
         public string VideoPath { get; set; }
         public AutoPauseMode AutoPause { get; set; }
         public VideoStretchMode Stretch { get; set; }
         public MultiMonitorMode MonitorMode { get; set; }
         public MonitorOrientation[] MonitorOrientations { get; set; }
+        public List<string> MonitorOrder { get; set; }
         public DesktopRenderMode RenderMode { get; set; }
         public double Volume { get; set; }
         public bool IsMuted { get; set; }
         public bool PauseOnBattery { get; set; }
         public bool FreeVramOnPause { get; set; }
+        public bool EnableGlassmorphism { get; set; }
         public bool StartWithWindows { get; set; }
 
         public AppConfig()
@@ -69,12 +71,15 @@ namespace LiteWall
             {
                 MonitorOrientation.Auto,
                 MonitorOrientation.Auto,
+                MonitorOrientation.Auto,
                 MonitorOrientation.Auto
             };
+            MonitorOrder = new List<string>();
             Volume = 0.0; // Muted by default
             IsMuted = true;
             PauseOnBattery = false;
             FreeVramOnPause = true;
+            EnableGlassmorphism = true;
             StartWithWindows = false;
         }
 
@@ -89,12 +94,13 @@ namespace LiteWall
         {
             if (MonitorOrientations == null || MonitorOrientations.Length < MaxMonitors)
             {
-                MonitorOrientations = new[]
+                var next = new MonitorOrientation[MaxMonitors];
+                if (MonitorOrientations != null)
                 {
-                    MonitorOrientation.Auto,
-                    MonitorOrientation.Auto,
-                    MonitorOrientation.Auto
-                };
+                    for (int i = 0; i < Math.Min(MonitorOrientations.Length, MaxMonitors); i++)
+                        next[i] = MonitorOrientations[i];
+                }
+                MonitorOrientations = next;
             }
             if (index >= 0 && index < MonitorOrientations.Length)
                 MonitorOrientations[index] = value;
@@ -158,6 +164,18 @@ namespace LiteWall
                                 MonitorOrientation o3;
                                 if (Enum.TryParse(val, out o3)) cfg.SetOrientation(2, o3);
                                 break;
+                            case "Monitor4Orientation":
+                                MonitorOrientation o4;
+                                if (Enum.TryParse(val, out o4)) cfg.SetOrientation(3, o4);
+                                break;
+                            case "MonitorOrder":
+                                cfg.MonitorOrder = val.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries)
+                                    .Select(s => s.Trim())
+                                    .Where(s => !string.IsNullOrEmpty(s))
+                                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                                    .Take(AppConfig.MaxMonitors)
+                                    .ToList();
+                                break;
                             case "Volume":
                                 double vol;
                                 if (double.TryParse(val, System.Globalization.NumberStyles.Float,
@@ -175,6 +193,10 @@ namespace LiteWall
                             case "FreeVramOnPause":
                                 bool freeVram;
                                 if (bool.TryParse(val, out freeVram)) cfg.FreeVramOnPause = freeVram;
+                                break;
+                            case "EnableGlassmorphism":
+                                bool glass;
+                                if (bool.TryParse(val, out glass)) cfg.EnableGlassmorphism = glass;
                                 break;
                         }
                     }
@@ -205,10 +227,13 @@ namespace LiteWall
                     "Monitor1Orientation=" + cfg.GetOrientation(0).ToString(),
                     "Monitor2Orientation=" + cfg.GetOrientation(1).ToString(),
                     "Monitor3Orientation=" + cfg.GetOrientation(2).ToString(),
+                    "Monitor4Orientation=" + cfg.GetOrientation(3).ToString(),
+                    "MonitorOrder=" + (cfg.MonitorOrder != null ? string.Join("|", cfg.MonitorOrder) : ""),
                     "Volume=" + cfg.Volume.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture),
                     "IsMuted=" + cfg.IsMuted.ToString(),
                     "PauseOnBattery=" + cfg.PauseOnBattery.ToString(),
-                    "FreeVramOnPause=" + cfg.FreeVramOnPause.ToString()
+                    "FreeVramOnPause=" + cfg.FreeVramOnPause.ToString(),
+                    "EnableGlassmorphism=" + cfg.EnableGlassmorphism.ToString()
                 };
                 File.WriteAllLines(ConfigPath, lines);
             }

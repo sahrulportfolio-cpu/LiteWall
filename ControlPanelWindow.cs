@@ -134,12 +134,24 @@ namespace LiteWall
         private readonly TextBlock _quickVolumeLabel;
 
         // Monitors page elements
-        private readonly StackPanel _monitorVisualStrip;
+        private readonly Canvas _monitorTopologyCanvas;
+        private readonly TextBlock _topologyDragHint;
+        private readonly Button _resetMonitorOrderBtn;
         private readonly Border[] _modeOptionCards = new Border[3];
         private readonly Ellipse[] _modeOptionDots = new Ellipse[3];
         private readonly TextBlock _monitorHintText;
         private readonly TextBlock[] _monitorLabels = new TextBlock[AppConfig.MaxMonitors];
         private readonly ComboBox[] _monitorOrientCombos = new ComboBox[AppConfig.MaxMonitors];
+        private readonly List<Window> _identifyOverlays = new List<Window>();
+        private System.Windows.Threading.DispatcherTimer _identifyTimer;
+        private MonitorSlotInfo[] _lastRenderedMonitors = new MonitorSlotInfo[0];
+        private readonly List<Border> _monitorTiles = new List<Border>();
+        private readonly List<Rect> _monitorTileRestRects = new List<Rect>();
+        private int _draggingMonitorIdx = -1;
+        private int _hoverSwapMonitorIdx = -1;
+        private bool _hasMovedDuringDrag = false;
+        private Point _dragStartMouse;
+        private Point _dragStartTilePos;
 
         // Settings page elements
         private readonly ComboBox _autoPauseCombo;
@@ -151,7 +163,15 @@ namespace LiteWall
         private readonly CheckBox _freeVramSwitch;
         private readonly CheckBox _batterySwitch;
         private readonly CheckBox _startupSwitch;
+        private readonly CheckBox _glassSwitch;
         private readonly Button _settingsOptimizeBtn;
+
+        // Glassmorphism chrome & surface references
+        private readonly WindowChrome _windowChrome;
+        private readonly Border _outerBorder;
+        private readonly Border _titleBar;
+        private readonly Border _sidebarBorder;
+        private readonly Button _glassToggleBtn;
 
         public ControlPanelWindow(
             AppConfig config,
@@ -195,13 +215,15 @@ namespace LiteWall
             var appIconSource = TryLoadPurpleAppIcon();
             if (appIconSource != null) Icon = appIconSource;
 
-            WindowChrome.SetWindowChrome(this, new WindowChrome
+            _windowChrome = new WindowChrome
             {
                 CaptionHeight = 42,
                 ResizeBorderThickness = new Thickness(6),
-                GlassFrameThickness = new Thickness(0),
+                GlassFrameThickness = _config.EnableGlassmorphism ? new Thickness(-1) : new Thickness(0),
                 CornerRadius = new CornerRadius(12)
-            });
+            };
+            WindowChrome.SetWindowChrome(this, _windowChrome);
+            SourceInitialized += (s, e) => ApplyGlassmorphismVisuals(_config.EnableGlassmorphism);
 
             DragOver += OnDragOver;
             Drop += OnDrop;
@@ -212,6 +234,7 @@ namespace LiteWall
                 BorderBrush = ShadcnUi.Border,
                 BorderThickness = new Thickness(1)
             };
+            _outerBorder = outerBorder;
 
             var shellGrid = new Grid();
             shellGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(42) });
@@ -225,6 +248,7 @@ namespace LiteWall
                 BorderThickness = new Thickness(0, 0, 0, 1),
                 Padding = new Thickness(14, 0, 10, 0)
             };
+            _titleBar = titleBar;
             var titleGrid = new Grid();
             titleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             titleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -257,14 +281,31 @@ namespace LiteWall
                 Foreground = ShadcnUi.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            var verBadge = ShadcnUi.CreateBadge("v2.5.2", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
+            var verBadge = ShadcnUi.CreateBadge("v2.5.3", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
             verBadge.Margin = new Thickness(8, 0, 0, 0);
             verBadge.VerticalAlignment = VerticalAlignment.Center;
             brandStack.Children.Add(verBadge);
             Grid.SetColumn(brandStack, 0);
             titleGrid.Children.Add(brandStack);
 
-            // Center-right: Status pill
+            // Center-right: Glass quick toggle + Status pill
+            var titleRightGroup = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 0, 12, 0)
+            };
+
+            _glassToggleBtn = ShadcnUi.CreateButton(
+                "Glass", "sparkles", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.Hex("#2D214A"), ShadcnUi.AccentBorder, 26, 13, 12);
+            _glassToggleBtn.Padding = new Thickness(10, 0, 10, 0);
+            _glassToggleBtn.Margin = new Thickness(0, 0, 8, 0);
+            _glassToggleBtn.ToolTip = "Toggle Glassmorphism UI (Frosted Acrylic / Solid Dark)";
+            WindowChrome.SetIsHitTestVisibleInChrome(_glassToggleBtn, true);
+            _glassToggleBtn.Click += (s, e) => ToggleGlassmorphismFromTitleBar();
+            titleRightGroup.Children.Add(_glassToggleBtn);
+
             var statusPill = new Border
             {
                 Background = ShadcnUi.Elevated,
@@ -272,9 +313,7 @@ namespace LiteWall
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(10, 4, 10, 4),
-                VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(0, 0, 12, 0)
+                VerticalAlignment = VerticalAlignment.Center
             };
             var statusRow = new StackPanel { Orientation = Orientation.Horizontal };
             _statusDot = new Ellipse
@@ -296,8 +335,9 @@ namespace LiteWall
             statusRow.Children.Add(_statusDot);
             statusRow.Children.Add(_statusText);
             statusPill.Child = statusRow;
-            Grid.SetColumn(statusPill, 1);
-            titleGrid.Children.Add(statusPill);
+            titleRightGroup.Children.Add(statusPill);
+            Grid.SetColumn(titleRightGroup, 1);
+            titleGrid.Children.Add(titleRightGroup);
 
             // Right: Crisp Lucide window buttons
             var winCtrl = new StackPanel
@@ -338,6 +378,7 @@ namespace LiteWall
                 BorderThickness = new Thickness(0, 0, 1, 0),
                 Padding = new Thickness(10, 12, 10, 10)
             };
+            _sidebarBorder = sidebarBorder;
             var sideGrid = new Grid();
             sideGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             sideGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -477,7 +518,7 @@ namespace LiteWall
             centerHost.Children.Add(_discoverPage);
 
             // PAGE 3: MONITORS (Full-width 2-column balanced layout)
-            _monitorsPage = BuildMonitorsPage(out _monitorVisualStrip, out _monitorHintText);
+            _monitorsPage = BuildMonitorsPage(out _monitorTopologyCanvas, out _topologyDragHint, out _resetMonitorOrderBtn, out _monitorHintText);
             _monitorsPage.Visibility = Visibility.Collapsed;
             centerHost.Children.Add(_monitorsPage);
 
@@ -502,6 +543,7 @@ namespace LiteWall
                 out _freeVramSwitch,
                 out _batterySwitch,
                 out _startupSwitch,
+                out _glassSwitch,
                 out _settingsOptimizeBtn);
             _settingsPage.Visibility = Visibility.Collapsed;
             centerHost.Children.Add(_settingsPage);
@@ -764,7 +806,7 @@ namespace LiteWall
             return page;
         }
 
-        private ScrollViewer BuildMonitorsPage(out StackPanel visualStrip, out TextBlock hintText)
+        private ScrollViewer BuildMonitorsPage(out Canvas topologyCanvas, out TextBlock dragHintText, out Button resetOrderBtn, out TextBlock hintText)
         {
             var scroll = new ScrollViewer
             {
@@ -782,7 +824,7 @@ namespace LiteWall
             });
             root.Children.Add(new TextBlock
             {
-                Text = "Configure up to 3 displays — duplicate across monitors or span one continuous video with Portrait & Landscape control.",
+                Text = "Configure up to 4 displays — identify screens, drag to reorder displays, and set Portrait & Landscape orientation.",
                 FontSize = 12.5,
                 Foreground = ShadcnUi.TextSecondary,
                 Margin = new Thickness(0, 4, 0, 18)
@@ -790,7 +832,7 @@ namespace LiteWall
 
             // Full-width balanced 2-column grid (zero wasted space)
             var cols = new Grid();
-            cols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.1, GridUnitType.Star) });
+            cols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.15, GridUnitType.Star) });
             cols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
             cols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
 
@@ -800,23 +842,71 @@ namespace LiteWall
             var visCard = ShadcnUi.CreateCard(18, 12);
             visCard.Margin = new Thickness(0, 0, 0, 16);
             var visStack = new StackPanel();
-            visStack.Children.Add(CreateCardHeading("Display Topology", "Detected active screens (max 3)"));
-            var visCanvas = new Border
+
+            var visHeader = new Grid();
+            visHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            visHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            visHeader.Children.Add(CreateCardHeading("Display Topology", "Detected active screens (max 4) — drag tiles to reorder"));
+
+            var visActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var identifyBtn = ShadcnUi.CreateButton("Identify", "monitor", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.Hex("#2D214A"), ShadcnUi.AccentBorder, 30, 7, 13);
+            identifyBtn.Padding = new Thickness(10, 0, 10, 0);
+            identifyBtn.ToolTip = "Flash display numbers (1–4) on each connected screen";
+            identifyBtn.Click += (s, e) => IdentifyMonitors();
+            visActions.Children.Add(identifyBtn);
+
+            resetOrderBtn = ShadcnUi.CreateButton("Reset", null, ShadcnUi.Elevated, ShadcnUi.TextSecondary, ShadcnUi.MutedBg, ShadcnUi.Border, 30, 7, 13);
+            resetOrderBtn.Padding = new Thickness(10, 0, 10, 0);
+            resetOrderBtn.Margin = new Thickness(6, 0, 0, 0);
+            resetOrderBtn.ToolTip = "Reset display order back to default left-to-right layout";
+            resetOrderBtn.Click += (s, e) =>
+            {
+                if (_config.MonitorOrder != null) _config.MonitorOrder.Clear();
+                UpdateMonitorControlsState();
+                if (_onSettingsChanged != null) _onSettingsChanged();
+            };
+            visActions.Children.Add(resetOrderBtn);
+
+            Grid.SetColumn(visActions, 1);
+            visHeader.Children.Add(visActions);
+            visStack.Children.Add(visHeader);
+
+            var visCanvasWrap = new Border
             {
                 Background = ShadcnUi.Bg,
                 BorderBrush = ShadcnUi.Border,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(14, 20, 14, 20),
+                Padding = new Thickness(10, 12, 10, 10),
                 Margin = new Thickness(0, 12, 0, 0)
             };
-            visualStrip = new StackPanel
+            var visInner = new StackPanel();
+            topologyCanvas = new Canvas
             {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Center
+                Height = 148,
+                Background = Brushes.Transparent,
+                ClipToBounds = true
             };
-            visCanvas.Child = visualStrip;
-            visStack.Children.Add(visCanvas);
+            topologyCanvas.SizeChanged += (s, e) =>
+            {
+                if (_draggingMonitorIdx < 0)
+                    LayoutMonitorTopologyTiles();
+            };
+            visInner.Children.Add(topologyCanvas);
+
+            dragHintText = new TextBlock
+            {
+                Text = "Drag any display tile onto another to swap positions (e.g. 1 ↔ 3 or 4 ↔ 1).",
+                FontSize = 10.5,
+                Foreground = ShadcnUi.TextMuted,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(4, 6, 4, 0)
+            };
+            visInner.Children.Add(dragHintText);
+
+            visCanvasWrap.Child = visInner;
+            visStack.Children.Add(visCanvasWrap);
             visCard.Child = visStack;
             leftCol.Children.Add(visCard);
 
@@ -829,8 +919,8 @@ namespace LiteWall
             string[] modeDescs =
             {
                 "Render live wallpaper on your primary monitor only.",
-                "Play the same video on up to 3 monitors with independent orientation.",
-                "Stretch one seamless video across all active monitors (max 3)."
+                "Play the same video on up to 4 monitors with independent orientation.",
+                "Stretch one seamless video across all active monitors (max 4)."
             };
             var modeContainer = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
             for (int i = 0; i < 3; i++)
@@ -1343,6 +1433,7 @@ namespace LiteWall
             out CheckBox freeVramSwitch,
             out CheckBox batterySwitch,
             out CheckBox startupSwitch,
+            out CheckBox glassSwitch,
             out Button optimizeBtn)
         {
             var scroll = new ScrollViewer
@@ -1510,6 +1601,14 @@ namespace LiteWall
                 "Launch on Windows Startup",
                 "Start silently in System Tray (~5 MB RAM).",
                 startupSwitch, 14));
+
+            glassSwitch = ShadcnUi.CreateSwitch();
+            glassSwitch.Checked += OnSwitchOptionsChanged;
+            glassSwitch.Unchecked += OnSwitchOptionsChanged;
+            sysStack.Children.Add(CreateSwitchRow(
+                "Glassmorphism UI (Frosted Acrylic)",
+                "Translucent frosted glass backdrop. Turn off for solid dark UI.",
+                glassSwitch, 12));
 
             sysStack.Children.Add(CreateDivider(14));
 
@@ -2239,8 +2338,9 @@ namespace LiteWall
             var dlg = new Window
             {
                 Title = "Add Custom Wallpaper Website",
-                Width = 420,
-                Height = 250,
+                Width = 430,
+                MinHeight = 275,
+                SizeToContent = SizeToContent.Height,
                 WindowStyle = WindowStyle.None,
                 ResizeMode = ResizeMode.NoResize,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
@@ -2256,7 +2356,7 @@ namespace LiteWall
                 BorderBrush = ShadcnUi.BorderHover,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(20)
+                Padding = new Thickness(22)
             };
             var st = new StackPanel();
             st.Children.Add(new TextBlock
@@ -2492,6 +2592,8 @@ namespace LiteWall
                 _freeVramSwitch.IsChecked = _config.FreeVramOnPause;
                 _batterySwitch.IsChecked = _config.PauseOnBattery;
                 _startupSwitch.IsChecked = _config.StartWithWindows;
+                _glassSwitch.IsChecked = _config.EnableGlassmorphism;
+                ApplyGlassmorphismVisuals(_config.EnableGlassmorphism);
 
                 RebuildGalleryCards();
                 UpdateInspector();
@@ -2633,7 +2735,8 @@ namespace LiteWall
 
         private void UpdateMonitorControlsState()
         {
-            var monitors = Win32Interop.GetActiveMonitors(AppConfig.MaxMonitors);
+            var monitors = Win32Interop.GetActiveMonitors(AppConfig.MaxMonitors, _config.MonitorOrder);
+            _lastRenderedMonitors = monitors;
             int count = monitors.Length;
 
             // Update Mode Radio Cards
@@ -2645,10 +2748,23 @@ namespace LiteWall
                 _modeOptionDots[i].Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
             }
 
-            // Update visual monitor strip
-            _monitorVisualStrip.Children.Clear();
+            if (_resetMonitorOrderBtn != null)
+            {
+                bool hasCustomOrder = _config.MonitorOrder != null && _config.MonitorOrder.Count > 0 && count > 1;
+                _resetMonitorOrderBtn.IsEnabled = hasCustomOrder;
+                _resetMonitorOrderBtn.Opacity = hasCustomOrder ? 1.0 : 0.45;
+            }
+
+            // Build interactive draggable monitor tiles on the 2D topology canvas
+            _monitorTopologyCanvas.Children.Clear();
+            _monitorTiles.Clear();
+            _monitorTileRestRects.Clear();
+            _draggingMonitorIdx = -1;
+            _hoverSwapMonitorIdx = -1;
+
             for (int i = 0; i < count; i++)
             {
+                int slotIdx = i;
                 var m = monitors[i];
                 var orient = _config.GetOrientation(i);
                 bool showVertical = m.IsPortrait || orient == MonitorOrientation.Portrait || orient == MonitorOrientation.PortraitFlipped;
@@ -2656,55 +2772,76 @@ namespace LiteWall
 
                 var box = new Border
                 {
-                    Width = showVertical ? 76 : 132,
-                    Height = showVertical ? 118 : 82,
                     CornerRadius = new CornerRadius(10),
                     Background = activeInMode ? ShadcnUi.AccentSoft : ShadcnUi.Card,
                     BorderBrush = activeInMode ? ShadcnUi.Accent : ShadcnUi.Border,
                     BorderThickness = new Thickness(activeInMode ? 1.5 : 1),
-                    Margin = new Thickness(6, 0, 6, 0),
-                    VerticalAlignment = VerticalAlignment.Center
+                    Cursor = count > 1 ? Cursors.SizeAll : Cursors.Arrow,
+                    ToolTip = count > 1
+                        ? ("Display " + (i + 1) + " (" + m.Bounds.Width + "×" + m.Bounds.Height + ") — drag onto another display to swap order")
+                        : ("Display 1 (" + m.Bounds.Width + "×" + m.Bounds.Height + ")"),
+                    Tag = slotIdx
                 };
+
                 var bs = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
                 bs.Children.Add(new TextBlock
                 {
-                    Text = "Display " + (i + 1),
-                    FontSize = 11.5,
-                    FontWeight = FontWeights.SemiBold,
+                    Text = (i + 1).ToString(CultureInfo.InvariantCulture),
+                    FontSize = 22,
+                    FontWeight = FontWeights.Bold,
                     Foreground = activeInMode ? ShadcnUi.TextPrimary : ShadcnUi.TextMuted,
                     HorizontalAlignment = HorizontalAlignment.Center
                 });
                 bs.Children.Add(new TextBlock
                 {
                     Text = m.Bounds.Width + "×" + m.Bounds.Height,
-                    FontSize = 10,
+                    FontSize = 9.5,
                     Foreground = ShadcnUi.TextSecondary,
                     HorizontalAlignment = HorizontalAlignment.Center,
-                    Margin = new Thickness(0, 2, 0, 0)
+                    Margin = new Thickness(0, 1, 0, 0)
                 });
                 bs.Children.Add(new TextBlock
                 {
-                    Text = showVertical ? "Portrait" : "Landscape",
-                    FontSize = 9.5,
+                    Text = (showVertical ? "Portrait" : "Landscape") + (m.IsPrimary ? " • Main" : ""),
+                    FontSize = 8.5,
                     Foreground = activeInMode ? ShadcnUi.Accent : ShadcnUi.TextMuted,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Margin = new Thickness(0, 2, 0, 0)
                 });
                 box.Child = bs;
-                _monitorVisualStrip.Children.Add(box);
+
+                if (count > 1)
+                {
+                    box.MouseLeftButtonDown += OnMonitorTileMouseDown;
+                    box.MouseMove += OnMonitorTileMouseMove;
+                    box.MouseLeftButtonUp += OnMonitorTileMouseUp;
+                }
+
+                _monitorTiles.Add(box);
+                _monitorTopologyCanvas.Children.Add(box);
+            }
+
+            LayoutMonitorTopologyTiles();
+
+            if (_topologyDragHint != null)
+            {
+                _topologyDragHint.Foreground = ShadcnUi.TextMuted;
+                _topologyDragHint.Text = count > 1
+                    ? "Drag any display tile onto another to swap positions (e.g. 1 ↔ 3 or 4 ↔ 1), or click Identify."
+                    : "Click Identify to preview your display number. Connect up to 4 monitors to drag & rearrange.";
             }
 
             if (_config.MonitorMode == MultiMonitorMode.Span)
             {
                 _monitorHintText.Text = count > 1
                     ? string.Format("{0} displays detected. One continuous video spans across all screens (orientation follows Display 1).", count)
-                    : "1 display detected. Connect a 2nd or 3rd monitor to use Span mode.";
+                    : "1 display detected. Connect up to 4 monitors to use Span mode.";
             }
             else if (_config.MonitorMode == MultiMonitorMode.Duplicate)
             {
                 _monitorHintText.Text = count > 1
                     ? string.Format("{0} displays detected. Configure Landscape or Portrait independently for each monitor below.", count)
-                    : "1 display detected. Connect a 2nd or 3rd monitor to use Duplicate mode.";
+                    : "1 display detected. Connect up to 4 monitors to use Duplicate mode.";
             }
             else
             {
@@ -2733,6 +2870,300 @@ namespace LiteWall
                 _monitorOrientCombos[i].IsEnabled = canEdit;
                 _monitorOrientCombos[i].SelectedIndex = (int)_config.GetOrientation(i);
             }
+        }
+
+        private void LayoutMonitorTopologyTiles()
+        {
+            _monitorTileRestRects.Clear();
+            int count = _monitorTiles.Count;
+            if (count == 0) return;
+
+            double canvasW = _monitorTopologyCanvas.ActualWidth;
+            double canvasH = _monitorTopologyCanvas.ActualHeight;
+            if (canvasW < 100) canvasW = 420;
+            if (canvasH < 80) canvasH = 148;
+
+            double gap = count >= 4 ? 8 : 12;
+            var widths = new double[count];
+            var heights = new double[count];
+            double totalW = 0;
+
+            for (int i = 0; i < count; i++)
+            {
+                var m = _lastRenderedMonitors[i];
+                var orient = _config.GetOrientation(i);
+                bool showVertical = m.IsPortrait || orient == MonitorOrientation.Portrait || orient == MonitorOrientation.PortraitFlipped;
+                widths[i] = showVertical ? 70 : (count >= 4 ? 96 : 118);
+                heights[i] = showVertical ? 114 : (count >= 4 ? 76 : 84);
+                totalW += widths[i];
+            }
+            totalW += gap * (count - 1);
+
+            double scale = totalW > (canvasW - 12) ? ((canvasW - 12) / totalW) : 1.0;
+            double scaledTotalW = totalW * scale;
+            double x = Math.Max(6, (canvasW - scaledTotalW) / 2.0);
+
+            for (int i = 0; i < count; i++)
+            {
+                double w = Math.Floor(widths[i] * scale);
+                double h = Math.Floor(heights[i] * scale);
+                double y = Math.Floor((canvasH - h) / 2.0);
+
+                var tile = _monitorTiles[i];
+                tile.Width = w;
+                tile.Height = h;
+                Canvas.SetLeft(tile, x);
+                Canvas.SetTop(tile, y);
+                Panel.SetZIndex(tile, 1);
+
+                _monitorTileRestRects.Add(new Rect(x, y, w, h));
+                x += w + (gap * scale);
+            }
+        }
+
+        private void OnMonitorTileMouseDown(object sender, MouseButtonEventArgs e)
+        {
+            var tile = sender as Border;
+            if (tile == null || !(tile.Tag is int)) return;
+            int idx = (int)tile.Tag;
+            if (idx < 0 || idx >= _monitorTiles.Count) return;
+
+            _draggingMonitorIdx = idx;
+            _hoverSwapMonitorIdx = -1;
+            _hasMovedDuringDrag = false;
+            _dragStartMouse = e.GetPosition(_monitorTopologyCanvas);
+            _dragStartTilePos = new Point(Canvas.GetLeft(tile), Canvas.GetTop(tile));
+
+            Panel.SetZIndex(tile, 50);
+            tile.Opacity = 0.92;
+            tile.CaptureMouse();
+            e.Handled = true;
+        }
+
+        private void OnMonitorTileMouseMove(object sender, MouseEventArgs e)
+        {
+            if (_draggingMonitorIdx < 0 || _draggingMonitorIdx >= _monitorTiles.Count) return;
+            var tile = _monitorTiles[_draggingMonitorIdx];
+            if (!tile.IsMouseCaptured) return;
+
+            Point cur = e.GetPosition(_monitorTopologyCanvas);
+            double dx = cur.X - _dragStartMouse.X;
+            double dy = cur.Y - _dragStartMouse.Y;
+            if (!_hasMovedDuringDrag && (Math.Abs(dx) > 4 || Math.Abs(dy) > 4))
+            {
+                _hasMovedDuringDrag = true;
+            }
+            if (!_hasMovedDuringDrag) return;
+
+            double newX = Math.Max(0, Math.Min(Math.Max(0, _monitorTopologyCanvas.ActualWidth - tile.Width), _dragStartTilePos.X + dx));
+            double newY = Math.Max(0, Math.Min(Math.Max(0, _monitorTopologyCanvas.ActualHeight - tile.Height), _dragStartTilePos.Y + dy));
+            Canvas.SetLeft(tile, newX);
+            Canvas.SetTop(tile, newY);
+
+            double dragCenterX = newX + tile.Width / 2.0;
+            double dragCenterY = newY + tile.Height / 2.0;
+
+            int bestIdx = -1;
+            double bestDist = double.MaxValue;
+            for (int i = 0; i < _monitorTileRestRects.Count; i++)
+            {
+                if (i == _draggingMonitorIdx) continue;
+                var r = _monitorTileRestRects[i];
+                double cx = r.Left + r.Width / 2.0;
+                double cy = r.Top + r.Height / 2.0;
+                double dist = Math.Sqrt((dragCenterX - cx) * (dragCenterX - cx) + (dragCenterY - cy) * (dragCenterY - cy));
+                double hitThreshold = Math.Max(r.Width, r.Height) * 0.85;
+                if (dist < hitThreshold && dist < bestDist)
+                {
+                    bestDist = dist;
+                    bestIdx = i;
+                }
+            }
+
+            if (bestIdx != _hoverSwapMonitorIdx)
+            {
+                _hoverSwapMonitorIdx = bestIdx;
+                for (int i = 0; i < _monitorTiles.Count; i++)
+                {
+                    if (i == _draggingMonitorIdx) continue;
+                    bool isTarget = (i == _hoverSwapMonitorIdx);
+                    var m = _lastRenderedMonitors[i];
+                    bool activeInMode = _config.MonitorMode != MultiMonitorMode.PrimaryOnly || m.IsPrimary || _lastRenderedMonitors.Length == 1;
+                    _monitorTiles[i].BorderBrush = isTarget ? ShadcnUi.Success : (activeInMode ? ShadcnUi.Accent : ShadcnUi.Border);
+                    _monitorTiles[i].BorderThickness = new Thickness(isTarget ? 2.5 : (activeInMode ? 1.5 : 1));
+                }
+
+                if (_topologyDragHint != null)
+                {
+                    if (_hoverSwapMonitorIdx >= 0)
+                    {
+                        _topologyDragHint.Foreground = ShadcnUi.Success;
+                        _topologyDragHint.Text = string.Format("Release to swap Display {0} ↔ Display {1}",
+                            _draggingMonitorIdx + 1, _hoverSwapMonitorIdx + 1);
+                    }
+                    else
+                    {
+                        _topologyDragHint.Foreground = ShadcnUi.TextSecondary;
+                        _topologyDragHint.Text = string.Format("Dragging Display {0} — drop onto another display to swap.",
+                            _draggingMonitorIdx + 1);
+                    }
+                }
+            }
+        }
+
+        private void OnMonitorTileMouseUp(object sender, MouseButtonEventArgs e)
+        {
+            if (_draggingMonitorIdx < 0 || _draggingMonitorIdx >= _monitorTiles.Count) return;
+            var tile = _monitorTiles[_draggingMonitorIdx];
+            if (tile.IsMouseCaptured) tile.ReleaseMouseCapture();
+
+            int fromIdx = _draggingMonitorIdx;
+            int toIdx = _hoverSwapMonitorIdx;
+            bool moved = _hasMovedDuringDrag;
+
+            _draggingMonitorIdx = -1;
+            _hoverSwapMonitorIdx = -1;
+            _hasMovedDuringDrag = false;
+            tile.Opacity = 1.0;
+
+            if (moved && toIdx >= 0 && toIdx != fromIdx &&
+                fromIdx < _lastRenderedMonitors.Length && toIdx < _lastRenderedMonitors.Length)
+            {
+                var order = _lastRenderedMonitors.Select(m => m.DeviceName).ToList();
+                string tmpDev = order[fromIdx];
+                order[fromIdx] = order[toIdx];
+                order[toIdx] = tmpDev;
+                _config.MonitorOrder = order;
+
+                // Keep each physical display's orientation paired with it after swapping slots
+                var oFrom = _config.GetOrientation(fromIdx);
+                var oTo = _config.GetOrientation(toIdx);
+                _config.SetOrientation(fromIdx, oTo);
+                _config.SetOrientation(toIdx, oFrom);
+
+                UpdateMonitorControlsState();
+                if (_topologyDragHint != null)
+                {
+                    _topologyDragHint.Foreground = ShadcnUi.Success;
+                    _topologyDragHint.Text = string.Format("Swapped Display {0} ↔ Display {1}. Click Identify to verify on screens.",
+                        fromIdx + 1, toIdx + 1);
+                }
+                if (_onSettingsChanged != null) _onSettingsChanged();
+            }
+            else
+            {
+                LayoutMonitorTopologyTiles();
+                if (_topologyDragHint != null)
+                {
+                    _topologyDragHint.Foreground = ShadcnUi.TextMuted;
+                    _topologyDragHint.Text = "Drag any display tile onto another to swap positions (e.g. 1 ↔ 3 or 4 ↔ 1), or click Identify.";
+                }
+            }
+            e.Handled = true;
+        }
+
+        private void IdentifyMonitors()
+        {
+            CloseIdentifyOverlays();
+
+            var monitors = Win32Interop.GetActiveMonitors(AppConfig.MaxMonitors, _config.MonitorOrder);
+            for (int i = 0; i < monitors.Length; i++)
+            {
+                var m = monitors[i];
+                int displayNum = m.Index + 1;
+                var overlay = new Window
+                {
+                    Title = "LiteWall_Identify_" + displayNum,
+                    Width = 220,
+                    Height = 152,
+                    WindowStyle = WindowStyle.None,
+                    ResizeMode = ResizeMode.NoResize,
+                    ShowInTaskbar = false,
+                    ShowActivated = false,
+                    Topmost = true,
+                    Background = ShadcnUi.Card,
+                    Foreground = ShadcnUi.TextPrimary,
+                    FontFamily = FontFamily
+                };
+
+                var card = new Border
+                {
+                    Background = ShadcnUi.Hex("#F0121216"),
+                    BorderBrush = ShadcnUi.Accent,
+                    BorderThickness = new Thickness(2),
+                    CornerRadius = new CornerRadius(14),
+                    Padding = new Thickness(16, 12, 16, 12)
+                };
+                var st = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+                st.Children.Add(new TextBlock
+                {
+                    Text = displayNum.ToString(CultureInfo.InvariantCulture),
+                    FontSize = 64,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = ShadcnUi.TextPrimary,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    LineHeight = 68
+                });
+                st.Children.Add(new TextBlock
+                {
+                    Text = "Display " + displayNum + (m.IsPrimary ? " • Primary" : ""),
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ShadcnUi.Accent,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+                st.Children.Add(new TextBlock
+                {
+                    Text = m.Bounds.Width + "×" + m.Bounds.Height,
+                    FontSize = 11,
+                    Foreground = ShadcnUi.TextSecondary,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+                card.Child = st;
+                overlay.Content = card;
+
+                var targetBounds = m.Bounds;
+                overlay.SourceInitialized += (s, ev) =>
+                {
+                    IntPtr hwnd = new WindowInteropHelper(overlay).Handle;
+                    int pxW = 220;
+                    int pxH = 152;
+                    int pxX = targetBounds.Left + 44;
+                    int pxY = targetBounds.Bottom - pxH - 44;
+                    Win32Interop.PositionTopmostOverlay(hwnd, pxX, pxY, pxW, pxH);
+                };
+
+                _identifyOverlays.Add(overlay);
+                overlay.Show();
+            }
+
+            _identifyTimer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(3.0)
+            };
+            _identifyTimer.Tick += (s, e) => CloseIdentifyOverlays();
+            _identifyTimer.Start();
+        }
+
+        private void CloseIdentifyOverlays()
+        {
+            if (_identifyTimer != null)
+            {
+                _identifyTimer.Stop();
+                _identifyTimer = null;
+            }
+            for (int i = 0; i < _identifyOverlays.Count; i++)
+            {
+                try { _identifyOverlays[i].Close(); } catch { }
+            }
+            _identifyOverlays.Clear();
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            CloseIdentifyOverlays();
+            base.OnClosed(e);
         }
 
         private void ApplySelectedWallpaper()
@@ -2914,12 +3345,102 @@ namespace LiteWall
             }
         }
 
+        private void ToggleGlassmorphismFromTitleBar()
+        {
+            _config.EnableGlassmorphism = !_config.EnableGlassmorphism;
+            _isUpdatingUi = true;
+            try
+            {
+                _glassSwitch.IsChecked = _config.EnableGlassmorphism;
+            }
+            finally
+            {
+                _isUpdatingUi = false;
+            }
+            ApplyGlassmorphismVisuals(_config.EnableGlassmorphism);
+            if (_onSettingsChanged != null) _onSettingsChanged();
+        }
+
+        private void ApplyGlassmorphismVisuals(bool enable)
+        {
+            try
+            {
+                if (_windowChrome != null)
+                {
+                    _windowChrome.GlassFrameThickness = enable ? new Thickness(-1) : new Thickness(0);
+                }
+
+                Background = enable ? Brushes.Transparent : ShadcnUi.Bg;
+
+                if (enable)
+                {
+                    _outerBorder.Background = ShadcnUi.Hex("#7809090B");
+                    _outerBorder.BorderBrush = ShadcnUi.Hex("#36FFFFFF");
+                    _titleBar.Background = ShadcnUi.Hex("#9E0C0C0F");
+                    _titleBar.BorderBrush = ShadcnUi.Hex("#22FFFFFF");
+                    _sidebarBorder.Background = ShadcnUi.Hex("#A40C0C0F");
+                    _sidebarBorder.BorderBrush = ShadcnUi.Hex("#1EFFFFFF");
+                    if (_inspectorPanel != null)
+                    {
+                        _inspectorPanel.Background = ShadcnUi.Hex("#A40C0C0F");
+                        _inspectorPanel.BorderBrush = ShadcnUi.Hex("#1EFFFFFF");
+                    }
+                    if (_glassToggleBtn != null)
+                    {
+                        _glassToggleBtn.Background = ShadcnUi.AccentSoft;
+                        _glassToggleBtn.BorderBrush = ShadcnUi.AccentBorder;
+                        SetButtonContent(_glassToggleBtn, "Glass", "sparkles", ShadcnUi.Accent);
+                    }
+                }
+                else
+                {
+                    _outerBorder.Background = ShadcnUi.Bg;
+                    _outerBorder.BorderBrush = ShadcnUi.Border;
+                    _titleBar.Background = ShadcnUi.Sidebar;
+                    _titleBar.BorderBrush = ShadcnUi.Border;
+                    _sidebarBorder.Background = ShadcnUi.Sidebar;
+                    _sidebarBorder.BorderBrush = ShadcnUi.Border;
+                    if (_inspectorPanel != null)
+                    {
+                        _inspectorPanel.Background = ShadcnUi.Sidebar;
+                        _inspectorPanel.BorderBrush = ShadcnUi.Border;
+                    }
+                    if (_glassToggleBtn != null)
+                    {
+                        _glassToggleBtn.Background = ShadcnUi.Elevated;
+                        _glassToggleBtn.BorderBrush = ShadcnUi.Border;
+                        SetButtonContent(_glassToggleBtn, "Solid", "sparkles", ShadcnUi.TextSecondary);
+                    }
+                }
+
+                IntPtr hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd != IntPtr.Zero)
+                {
+                    var src = HwndSource.FromHwnd(hwnd);
+                    if (src != null && src.CompositionTarget != null)
+                    {
+                        src.CompositionTarget.BackgroundColor = enable
+                            ? Colors.Transparent
+                            : Color.FromRgb(9, 9, 11);
+                    }
+                    Win32Interop.ApplyGlassmorphism(hwnd, enable);
+                }
+            }
+            catch { }
+        }
+
         private void OnSwitchOptionsChanged(object sender, RoutedEventArgs e)
         {
             if (_isUpdatingUi) return;
             _config.FreeVramOnPause = _freeVramSwitch.IsChecked == true;
             _config.PauseOnBattery = _batterySwitch.IsChecked == true;
             _config.StartWithWindows = _startupSwitch.IsChecked == true;
+            bool nextGlass = _glassSwitch.IsChecked == true;
+            if (nextGlass != _config.EnableGlassmorphism)
+            {
+                _config.EnableGlassmorphism = nextGlass;
+                ApplyGlassmorphismVisuals(nextGlass);
+            }
             if (_onSettingsChanged != null) _onSettingsChanged();
         }
 
