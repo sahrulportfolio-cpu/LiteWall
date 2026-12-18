@@ -76,7 +76,9 @@ namespace LiteWall
 
         private const int GWL_EXSTYLE = -20;
         private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WS_EX_LAYERED = 0x00080000;
         private const int WS_EX_NOACTIVATE = 0x08000000;
+        private const uint LWA_ALPHA = 0x00000002;
         private const uint GA_PARENT = 1;
         private const uint SMTO_NORMAL = 0x0000;
         private const uint MONITOR_DEFAULTTONEAREST = 2;
@@ -118,6 +120,9 @@ namespace LiteWall
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Auto)]
         private static extern IntPtr LoadLibrary(string lpFileName);
@@ -320,11 +325,13 @@ namespace LiteWall
             return hwnd != IntPtr.Zero ? GetAncestor(hwnd, GA_PARENT) : IntPtr.Zero;
         }
 
-        private static IntPtr FindDesktopWorkerW(IntPtr progman, bool requireSeparateWorkerW)
+        private static IntPtr FindDesktopWorkerW(IntPtr progman, bool requireSeparateWorkerW, out bool isRaisedDesktop24H2)
         {
+            isRaisedDesktop24H2 = false;
             IntPtr workerw = IntPtr.Zero;
 
-            // Classic Windows 10 & Windows 11 22H2/23H2 method
+            // Classic Windows 10 & Windows 11 22H2/23H2:
+            // SHELLDLL_DefView is inside a top-level WorkerW, and the wallpaper WorkerW is its sibling.
             EnumWindows((topHandle, topParamHandle) =>
             {
                 IntPtr shellDefView = FindWindowEx(topHandle, IntPtr.Zero, "SHELLDLL_DefView", null);
@@ -339,26 +346,42 @@ namespace LiteWall
                 return true;
             }, IntPtr.Zero);
 
-            // Windows 11 24H2+ fallback: WorkerW is a direct child of Progman
-            if (workerw == IntPtr.Zero)
+            if (workerw != IntPtr.Zero)
+                return workerw;
+
+            // Windows 11 24H2/25H2+ ("Raised Desktop"):
+            // Both SHELLDLL_DefView and WorkerW are direct children of Progman.
+            // Parenting directly to child WorkerW hides the video behind the static wallpaper;
+            // we must parent to Progman with WS_EX_LAYERED and insert directly behind SHELLDLL_DefView.
+            IntPtr progmanDefView = FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+            IntPtr childWorkerW = FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
+            if (progmanDefView != IntPtr.Zero && childWorkerW != IntPtr.Zero)
             {
-                workerw = FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
+                isRaisedDesktop24H2 = true;
+                return progman;
             }
 
-            return workerw;
+            return IntPtr.Zero;
         }
 
         /// <summary>
-        /// Finds or spawns the desktop WorkerW window behind desktop icons (SHELLDLL_DefView).
-        /// Supports Windows 10, Windows 11 22H2/23H2, and Windows 11 24H2+.
+        /// Finds or spawns the desktop WorkerW/Progman host behind desktop icons (SHELLDLL_DefView).
+        /// Supports Windows 10, Windows 11 22H2/23H2, and Windows 11 24H2/25H2+ Raised Desktop.
         /// </summary>
         public static IntPtr GetDesktopWorkerW()
         {
+            bool isRaised;
+            return GetDesktopHost(out isRaised);
+        }
+
+        private static IntPtr GetDesktopHost(out bool isRaisedDesktop24H2)
+        {
+            isRaisedDesktop24H2 = false;
             IntPtr progman = FindWindow("Progman", null);
             if (progman == IntPtr.Zero) return IntPtr.Zero;
 
-            // Reuse existing WorkerW without repeatedly sending 0x052C to Progman
-            IntPtr existing = FindDesktopWorkerW(progman, requireSeparateWorkerW: true);
+            // Reuse existing desktop host without repeatedly sending 0x052C to Progman
+            IntPtr existing = FindDesktopWorkerW(progman, requireSeparateWorkerW: true, isRaisedDesktop24H2: out isRaisedDesktop24H2);
             if (existing != IntPtr.Zero && IsWindow(existing))
                 return existing;
 
@@ -367,8 +390,8 @@ namespace LiteWall
             SendMessageTimeout(progman, 0x052C, new UIntPtr(0xD), new IntPtr(0x1), SMTO_NORMAL, 1000, out result);
             SendMessageTimeout(progman, 0x052C, UIntPtr.Zero, IntPtr.Zero, SMTO_NORMAL, 1000, out result);
 
-            IntPtr workerw = FindDesktopWorkerW(progman, requireSeparateWorkerW: false);
-            return workerw != IntPtr.Zero ? workerw : progman;
+            IntPtr host = FindDesktopWorkerW(progman, requireSeparateWorkerW: false, isRaisedDesktop24H2: out isRaisedDesktop24H2);
+            return host != IntPtr.Zero ? host : progman;
         }
 
         public static bool IsWindowsMediaPlayerAvailable()
@@ -455,38 +478,53 @@ namespace LiteWall
 
         /// <summary>
         /// Ensures the wallpaper window is attached to the current WorkerW/Progman and sized to targetBounds.
-        /// Handles Windows 10, Windows 11 22H2/23H2, Windows 11 24H2+, and disabled window animations.
+        /// Handles Windows 10, Windows 11 22H2/23H2, Windows 11 24H2/25H2+ Raised Desktop, and disabled animations.
         /// </summary>
         public static IntPtr EnsureWindowEmbedded(IntPtr hwnd, Rectangle targetBounds)
         {
             if (!IsValidWindow(hwnd)) return IntPtr.Zero;
 
             IntPtr progman = FindWindow("Progman", null);
-            IntPtr workerw = GetDesktopWorkerW();
-            if (workerw == IntPtr.Zero) return IntPtr.Zero;
+            bool isRaisedDesktop24H2;
+            IntPtr host = GetDesktopHost(out isRaisedDesktop24H2);
+            if (host == IntPtr.Zero) return IntPtr.Zero;
 
-            // Hide from Alt+Tab and prevent focus stealing
+            bool parentIsProgman = (host == progman);
+
+            // Hide from Alt+Tab and prevent focus stealing.
+            // On Windows 11 24H2+ Raised Desktop (parent = Progman), WS_EX_LAYERED is required
+            // so DWM composites the child window visibly between SHELLDLL_DefView and WorkerW.
             int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
             int desiredStyle = exStyle | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            if (isRaisedDesktop24H2 || parentIsProgman)
+            {
+                desiredStyle |= WS_EX_LAYERED;
+            }
             if (exStyle != desiredStyle)
             {
                 SetWindowLong(hwnd, GWL_EXSTYLE, desiredStyle);
             }
-
-            if (GetAncestor(hwnd, GA_PARENT) != workerw)
+            if (isRaisedDesktop24H2 || parentIsProgman)
             {
-                SetParent(hwnd, workerw);
+                SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
             }
 
-            // If we fell back to Progman (e.g. animations disabled or Win11 24H2 raised desktop),
-            // push behind SHELLDLL_DefView so desktop icons remain visible and clickable.
-            if (workerw == progman)
+            if (GetAncestor(hwnd, GA_PARENT) != host)
             {
-                SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                SetParent(hwnd, host);
             }
 
-            PositionToBounds(hwnd, workerw, targetBounds);
-            return workerw;
+            PositionToBounds(hwnd, host, targetBounds);
+
+            // Place strictly behind SHELLDLL_DefView (desktop icons) and in front of child WorkerW
+            if (parentIsProgman)
+            {
+                IntPtr shellDefView = FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+                IntPtr insertAfter = shellDefView != IntPtr.Zero ? shellDefView : HWND_BOTTOM;
+                SetWindowPos(hwnd, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+
+            return host;
         }
 
         /// <summary>
