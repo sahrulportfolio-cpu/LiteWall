@@ -46,6 +46,7 @@ namespace LiteWall
         private NavPage _currentPage = NavPage.Library;
         private LibraryItem _selectedItem;
         private string _searchQuery = "";
+        private readonly bool _isCompactScreen;
         private bool _isUpdatingUi = false;
         private bool _isOptimizeBusy = false;
         private bool _optionsExpanded = false;
@@ -142,11 +143,15 @@ namespace LiteWall
             _onUninstallRequested = onUninstallRequested;
             _onExitRequested = onExitRequested;
 
+            double workW = SystemParameters.WorkArea.Width;
+            double workH = SystemParameters.WorkArea.Height;
+            _isCompactScreen = workW < 1060 || workH < 640;
+
             Title = "LiteWall";
-            Width = Math.Min(1180, Math.Max(960, SystemParameters.WorkArea.Width - 60));
-            Height = Math.Min(720, Math.Max(600, SystemParameters.WorkArea.Height - 60));
-            MinWidth = 940;
-            MinHeight = 580;
+            MinWidth = Math.Min(760, Math.Max(640, workW - 24));
+            MinHeight = Math.Min(470, Math.Max(400, workH - 24));
+            Width = Math.Min(1180, Math.Max(MinWidth, workW - (_isCompactScreen ? 24 : 60)));
+            Height = Math.Min(720, Math.Max(MinHeight, workH - (_isCompactScreen ? 24 : 60)));
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.CanResize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -222,7 +227,7 @@ namespace LiteWall
                 Foreground = ShadcnUi.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            var verBadge = ShadcnUi.CreateBadge("v2.3.2", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
+            var verBadge = ShadcnUi.CreateBadge("v2.3.3", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
             verBadge.Margin = new Thickness(8, 0, 0, 0);
             verBadge.VerticalAlignment = VerticalAlignment.Center;
             brandStack.Children.Add(verBadge);
@@ -291,7 +296,7 @@ namespace LiteWall
 
             // ==================== MAIN BODY ====================
             var bodyGrid = new Grid();
-            bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(216) }); // Clear shadcn Sidebar
+            bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_isCompactScreen ? 188 : 216) }); // Adaptive shadcn Sidebar
             bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Center Content
             bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Right Inspector (Gallery only)
 
@@ -301,10 +306,9 @@ namespace LiteWall
                 Background = ShadcnUi.Sidebar,
                 BorderBrush = ShadcnUi.Border,
                 BorderThickness = new Thickness(0, 0, 1, 0),
-                Padding = new Thickness(12, 14, 12, 12)
+                Padding = new Thickness(10, 12, 10, 10)
             };
             var sideGrid = new Grid();
-            sideGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             sideGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             sideGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
@@ -343,8 +347,15 @@ namespace LiteWall
             topSide.Children.Add(_navMonitorsBtn);
             topSide.Children.Add(_navSettingsBtn);
 
-            Grid.SetRow(topSide, 0);
-            sideGrid.Children.Add(topSide);
+            var topSideScroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = topSide,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            Grid.SetRow(topSideScroll, 0);
+            sideGrid.Children.Add(topSideScroll);
 
             // Bottom clear Playback & Power Card (replaces unclear mini pill)
             var bottomCard = ShadcnUi.CreateCard(10, 10);
@@ -405,7 +416,7 @@ namespace LiteWall
 
             bottomStack.Children.Add(quickRow);
             bottomCard.Child = bottomStack;
-            Grid.SetRow(bottomCard, 2);
+            Grid.SetRow(bottomCard, 1);
             sideGrid.Children.Add(bottomCard);
 
             sidebarBorder.Child = sideGrid;
@@ -535,7 +546,7 @@ namespace LiteWall
                 BorderBrush = ShadcnUi.Border,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
-                Width = 220,
+                Width = _isCompactScreen ? 168 : 220,
                 Height = 34,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Margin = new Thickness(12, 0, 0, 0),
@@ -1187,11 +1198,11 @@ namespace LiteWall
         {
             var panel = new Border
             {
-                Width = 312,
+                Width = _isCompactScreen ? 272 : 312,
                 Background = ShadcnUi.Sidebar,
                 BorderBrush = ShadcnUi.Border,
                 BorderThickness = new Thickness(1, 0, 0, 0),
-                Padding = new Thickness(16, 16, 16, 16)
+                Padding = new Thickness(_isCompactScreen ? 12 : 16, 14, _isCompactScreen ? 12 : 16, 14)
             };
             var scroll = new ScrollViewer
             {
@@ -1203,7 +1214,7 @@ namespace LiteWall
             // Rounded Preview Card
             var previewBorder = new Border
             {
-                Height = 196,
+                Height = _isCompactScreen ? 154 : 196,
                 CornerRadius = new CornerRadius(12),
                 Background = ShadcnUi.Card,
                 BorderBrush = ShadcnUi.Border,
