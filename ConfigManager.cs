@@ -35,6 +35,13 @@ namespace LiteWall
         PortraitFlipped = 3  // Rotate 270 deg / -90 deg (Portrait)
     }
 
+    public enum DesktopRenderMode
+    {
+        Auto = 0,              // WorkerW (Win10/11 21H2-23H2) or Progman Raised Desktop (Win11 24H2-26H2+)
+        SafeLayered = 1,       // Behind icons with SoftwareOnly layered rendering (fixes D3D9 layered black/invisible)
+        UniversalOverlay = 2   // Click-through HWND_BOTTOM overlay (guaranteed visible on all Win10/11 builds)
+    }
+
     public class AppConfig
     {
         public const int MaxMonitors = 3;
@@ -44,6 +51,7 @@ namespace LiteWall
         public VideoStretchMode Stretch { get; set; }
         public MultiMonitorMode MonitorMode { get; set; }
         public MonitorOrientation[] MonitorOrientations { get; set; }
+        public DesktopRenderMode RenderMode { get; set; }
         public double Volume { get; set; }
         public bool IsMuted { get; set; }
         public bool PauseOnBattery { get; set; }
@@ -56,6 +64,7 @@ namespace LiteWall
             AutoPause = AutoPauseMode.FullscreenOnly;
             Stretch = VideoStretchMode.UniformToFill;
             MonitorMode = MultiMonitorMode.PrimaryOnly;
+            RenderMode = DesktopRenderMode.Auto;
             MonitorOrientations = new[]
             {
                 MonitorOrientation.Auto,
@@ -133,6 +142,10 @@ namespace LiteWall
                                 MultiMonitorMode mm;
                                 if (Enum.TryParse(val, out mm)) cfg.MonitorMode = mm;
                                 break;
+                            case "RenderMode":
+                                DesktopRenderMode rm;
+                                if (Enum.TryParse(val, out rm)) cfg.RenderMode = rm;
+                                break;
                             case "Monitor1Orientation":
                                 MonitorOrientation o1;
                                 if (Enum.TryParse(val, out o1)) cfg.SetOrientation(0, o1);
@@ -188,6 +201,7 @@ namespace LiteWall
                     "AutoPause=" + cfg.AutoPause.ToString(),
                     "Stretch=" + cfg.Stretch.ToString(),
                     "MonitorMode=" + cfg.MonitorMode.ToString(),
+                    "RenderMode=" + cfg.RenderMode.ToString(),
                     "Monitor1Orientation=" + cfg.GetOrientation(0).ToString(),
                     "Monitor2Orientation=" + cfg.GetOrientation(1).ToString(),
                     "Monitor3Orientation=" + cfg.GetOrientation(2).ToString(),

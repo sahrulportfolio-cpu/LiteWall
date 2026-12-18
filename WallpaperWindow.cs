@@ -19,6 +19,7 @@ namespace LiteWall
         private IntPtr _workerW = IntPtr.Zero;
         private Rectangle _targetBounds;
         private MonitorOrientation _orientation = MonitorOrientation.Auto;
+        private DesktopRenderMode _renderMode = DesktopRenderMode.Auto;
         private bool _allowAudio = true;
         private bool _isPlaying = false;
         private bool _hasMedia = false;
@@ -50,14 +51,15 @@ namespace LiteWall
         }
 
         public WallpaperWindow()
-            : this(WinForms.Screen.PrimaryScreen.Bounds, MonitorOrientation.Auto, true, 0)
+            : this(WinForms.Screen.PrimaryScreen.Bounds, MonitorOrientation.Auto, DesktopRenderMode.Auto, true, 0)
         {
         }
 
-        public WallpaperWindow(Rectangle targetBounds, MonitorOrientation orientation, bool allowAudio, int slotIndex)
+        public WallpaperWindow(Rectangle targetBounds, MonitorOrientation orientation, DesktopRenderMode renderMode, bool allowAudio, int slotIndex)
         {
             _targetBounds = targetBounds;
             _orientation = orientation;
+            _renderMode = renderMode;
             _allowAudio = allowAudio;
 
             Title = slotIndex == 0 ? "LiteWall_DesktopHost" : ("LiteWall_DesktopHost_" + (slotIndex + 1));
@@ -100,7 +102,46 @@ namespace LiteWall
         private void OnSourceInitialized(object sender, EventArgs e)
         {
             _hwnd = new WindowInteropHelper(this).Handle;
-            _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd, _targetBounds);
+            var hwndSource = HwndSource.FromHwnd(_hwnd);
+            if (hwndSource != null)
+            {
+                if (_renderMode == DesktopRenderMode.SafeLayered && hwndSource.CompositionTarget != null)
+                {
+                    hwndSource.CompositionTarget.RenderMode = RenderMode.SoftwareOnly;
+                }
+                if (_renderMode == DesktopRenderMode.UniversalOverlay)
+                {
+                    hwndSource.AddHook(OverlayWndProc);
+                }
+            }
+
+            ApplyDesktopAttachment();
+            // Re-apply once Show() finishes so WPF never overwrites WS_CHILD / Z-order on Win11 24H2-26H2
+            Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(ApplyDesktopAttachment));
+        }
+
+        private IntPtr OverlayWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == Win32Interop.WM_WINDOWPOSCHANGING)
+            {
+                Win32Interop.EnforceBottomZOrder(lParam);
+            }
+            return IntPtr.Zero;
+        }
+
+        private void ApplyDesktopAttachment()
+        {
+            if (_isClosed || _hwnd == IntPtr.Zero || !Win32Interop.IsValidWindow(_hwnd)) return;
+
+            if (_renderMode == DesktopRenderMode.UniversalOverlay)
+            {
+                _workerW = IntPtr.Zero;
+                Win32Interop.ConfigureUniversalOverlay(_hwnd, _targetBounds);
+            }
+            else
+            {
+                _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd, _targetBounds);
+            }
         }
 
         private void ApplyOrientationTransform()
@@ -131,7 +172,7 @@ namespace LiteWall
             }
             if (!_isClosed && _hwnd != IntPtr.Zero && Win32Interop.IsValidWindow(_hwnd))
             {
-                _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd, _targetBounds);
+                ApplyDesktopAttachment();
             }
         }
 
@@ -240,7 +281,7 @@ namespace LiteWall
 
                 if (_hwnd != IntPtr.Zero)
                 {
-                    _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd, _targetBounds);
+                    ApplyDesktopAttachment();
                 }
 
                 if (startImmediately)
@@ -341,7 +382,7 @@ namespace LiteWall
                     }
                     if (_hwnd != IntPtr.Zero)
                     {
-                        _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd, _targetBounds);
+                        ApplyDesktopAttachment();
                     }
                     _media.Play();
                     if (_savedPosition > TimeSpan.Zero)
@@ -358,10 +399,16 @@ namespace LiteWall
                 }
             }
 
-            if (_hwnd != IntPtr.Zero &&
-                (!Win32Interop.IsValidWindow(_workerW) || Win32Interop.GetWindowParent(_hwnd) != _workerW))
+            if (_hwnd != IntPtr.Zero)
             {
-                _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd, _targetBounds);
+                if (_renderMode == DesktopRenderMode.UniversalOverlay)
+                {
+                    ApplyDesktopAttachment();
+                }
+                else if (!Win32Interop.IsValidWindow(_workerW) || Win32Interop.GetWindowParent(_hwnd) != _workerW)
+                {
+                    ApplyDesktopAttachment();
+                }
             }
 
             if (_isPlaying) return true;

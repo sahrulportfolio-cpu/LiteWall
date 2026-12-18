@@ -115,6 +115,7 @@ namespace LiteWall
         // Settings page elements
         private readonly ComboBox _autoPauseCombo;
         private readonly ComboBox _stretchCombo;
+        private readonly ComboBox _renderModeCombo;
         private readonly CheckBox _muteSwitch;
         private readonly Slider _volumeSlider;
         private readonly TextBlock _volumeLabel;
@@ -227,7 +228,7 @@ namespace LiteWall
                 Foreground = ShadcnUi.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            var verBadge = ShadcnUi.CreateBadge("v2.3.5", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
+            var verBadge = ShadcnUi.CreateBadge("v2.4.0", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
             verBadge.Margin = new Thickness(8, 0, 0, 0);
             verBadge.VerticalAlignment = VerticalAlignment.Center;
             brandStack.Children.Add(verBadge);
@@ -450,6 +451,7 @@ namespace LiteWall
             _settingsPage = BuildSettingsPage(
                 out _autoPauseCombo,
                 out _stretchCombo,
+                out _renderModeCombo,
                 out _muteSwitch,
                 out _volumeSlider,
                 out _volumeLabel,
@@ -935,6 +937,7 @@ namespace LiteWall
         private ScrollViewer BuildSettingsPage(
             out ComboBox autoPauseCombo,
             out ComboBox stretchCombo,
+            out ComboBox renderModeCombo,
             out CheckBox muteSwitch,
             out Slider volumeSlider,
             out TextBlock volumeLabel,
@@ -1008,6 +1011,21 @@ namespace LiteWall
                 if (_onSettingsChanged != null) _onSettingsChanged();
             };
             perfStack.Children.Add(stretchCombo);
+
+            perfStack.Children.Add(CreateFieldLabel("Desktop Render Mode", 12));
+            renderModeCombo = ShadcnUi.CreateSelect(new[]
+            {
+                "Auto — Behind Icons (Win10 & Win11)",
+                "Win11 24H2+ Safe Mode (Behind Icons, Software)",
+                "Universal Overlay (Guaranteed Visible on All PCs)"
+            });
+            renderModeCombo.SelectionChanged += (s, e) =>
+            {
+                if (_isUpdatingUi) return;
+                _config.RenderMode = (DesktopRenderMode)_renderModeCombo.SelectedIndex;
+                if (_onSettingsChanged != null) _onSettingsChanged();
+            };
+            perfStack.Children.Add(renderModeCombo);
 
             perfStack.Children.Add(CreateDivider(14));
 
@@ -2041,6 +2059,7 @@ namespace LiteWall
 
                 _autoPauseCombo.SelectedIndex = (int)_config.AutoPause;
                 _stretchCombo.SelectedIndex = (int)_config.Stretch;
+                _renderModeCombo.SelectedIndex = (int)_config.RenderMode;
                 UpdateMonitorControlsState();
                 SyncAudioControlsInternal();
 

@@ -78,10 +78,12 @@ namespace LiteWall
         private const int GWL_EXSTYLE = -20;
         private const int WS_CHILD = 0x40000000;
         private const int WS_POPUP = unchecked((int)0x80000000);
+        private const int WS_EX_TRANSPARENT = 0x00000020;
         private const int WS_EX_TOOLWINDOW = 0x00000080;
         private const int WS_EX_LAYERED = 0x00080000;
         private const int WS_EX_NOACTIVATE = 0x08000000;
         private const uint LWA_ALPHA = 0x00000002;
+        public const int WM_WINDOWPOSCHANGING = 0x0046;
         private const uint GA_PARENT = 1;
         private const uint SMTO_NORMAL = 0x0000;
         private const uint MONITOR_DEFAULTTONEAREST = 2;
@@ -90,10 +92,23 @@ namespace LiteWall
         private const uint SPIF_SENDCHANGE = 0x0002;
         private const uint SWP_NOSIZE = 0x0001;
         private const uint SWP_NOMOVE = 0x0002;
+        private const uint SWP_NOZORDER = 0x0004;
         private const uint SWP_NOACTIVATE = 0x0010;
         private const uint SWP_FRAMECHANGED = 0x0020;
         private const uint SWP_SHOWWINDOW = 0x0040;
         private static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WINDOWPOS
+        {
+            public IntPtr hwnd;
+            public IntPtr hwndInsertAfter;
+            public int x;
+            public int y;
+            public int cx;
+            public int cy;
+            public uint flags;
+        }
         private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
 
         [DllImport("user32.dll", SetLastError = true)]
@@ -583,6 +598,53 @@ namespace LiteWall
             }
 
             return host;
+        }
+
+        /// <summary>
+        /// Configures a click-through, top-level HWND_BOTTOM wallpaper overlay that never touches
+        /// Progman or WorkerW — guaranteed visible on all Windows 10 & Windows 11 builds.
+        /// </summary>
+        public static void ConfigureUniversalOverlay(IntPtr hwnd, Rectangle targetBounds)
+        {
+            if (!IsValidWindow(hwnd)) return;
+
+            int style = GetWindowLong(hwnd, GWL_STYLE);
+            int desiredWinStyle = (style & ~WS_CHILD) | WS_POPUP;
+            if (style != desiredWinStyle)
+            {
+                SetWindowLong(hwnd, GWL_STYLE, desiredWinStyle);
+            }
+
+            int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
+            int desiredEx = (exStyle & ~WS_EX_LAYERED) | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+            if (exStyle != desiredEx)
+            {
+                SetWindowLong(hwnd, GWL_EXSTYLE, desiredEx);
+            }
+
+            if (GetAncestor(hwnd, GA_PARENT) != IntPtr.Zero)
+            {
+                SetParent(hwnd, IntPtr.Zero);
+            }
+
+            SetWindowPos(
+                hwnd, HWND_BOTTOM,
+                targetBounds.Left, targetBounds.Top,
+                targetBounds.Width, targetBounds.Height,
+                SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        }
+
+        public static void EnforceBottomZOrder(IntPtr lParam)
+        {
+            if (lParam == IntPtr.Zero) return;
+            try
+            {
+                var wp = (WINDOWPOS)Marshal.PtrToStructure(lParam, typeof(WINDOWPOS));
+                wp.hwndInsertAfter = HWND_BOTTOM;
+                wp.flags &= ~SWP_NOZORDER;
+                Marshal.StructureToPtr(wp, lParam, true);
+            }
+            catch { }
         }
 
         /// <summary>

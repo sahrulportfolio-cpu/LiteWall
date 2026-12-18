@@ -28,6 +28,7 @@ namespace LiteWall
         private readonly List<WallpaperWindow> _wallpapers = new List<WallpaperWindow>();
         private MonitorSlotInfo[] _monitors = new MonitorSlotInfo[0];
         private MultiMonitorMode _activeMonitorMode = MultiMonitorMode.PrimaryOnly;
+        private DesktopRenderMode _activeRenderMode = DesktopRenderMode.Auto;
         private ControlPanelWindow _controlPanel; // Lazy-loaded & destroyed on close to save RAM
         private WinForms.NotifyIcon _trayIcon;
         private WinForms.ToolStripMenuItem _trayStatusItem;
@@ -371,10 +372,11 @@ namespace LiteWall
 
             var slots = BuildTargetSlots();
             _activeMonitorMode = _config.MonitorMode;
+            _activeRenderMode = _config.RenderMode;
 
             for (int i = 0; i < slots.Length; i++)
             {
-                var w = new WallpaperWindow(slots[i].Bounds, slots[i].Orientation, slots[i].AllowAudio, i);
+                var w = new WallpaperWindow(slots[i].Bounds, slots[i].Orientation, _config.RenderMode, slots[i].AllowAudio, i);
                 w.MediaError += OnMediaError;
                 w.HostLost += OnWallpaperHostLost;
                 _wallpapers.Add(w);
@@ -497,7 +499,8 @@ namespace LiteWall
         private void ApplyMonitorLayoutChanges()
         {
             var slots = BuildTargetSlots();
-            if (!AreAllHostsAlive() || slots.Length != _wallpapers.Count || _activeMonitorMode != _config.MonitorMode)
+            if (!AreAllHostsAlive() || slots.Length != _wallpapers.Count ||
+                _activeMonitorMode != _config.MonitorMode || _activeRenderMode != _config.RenderMode)
             {
                 RebuildWallpaperHosts(reloadVideo: _hasActiveVideo, resumePosition: GetBestSavedPosition());
                 Win32Interop.RefreshDesktopWallpaper();
@@ -1065,7 +1068,7 @@ namespace LiteWall
             try
             {
                 var cfg = ConfigManager.Load();
-                sb.AppendLine("Monitor Mode : " + cfg.MonitorMode + " (FreeVRAM=" + cfg.FreeVramOnPause + ", AutoPause=" + cfg.AutoPause + ")");
+                sb.AppendLine("Monitor Mode : " + cfg.MonitorMode + " (Render=" + cfg.RenderMode + ", FreeVRAM=" + cfg.FreeVramOnPause + ", AutoPause=" + cfg.AutoPause + ")");
             }
             catch { }
             try
