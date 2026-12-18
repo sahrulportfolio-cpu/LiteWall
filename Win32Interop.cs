@@ -74,7 +74,10 @@ namespace LiteWall
             QUNS_APP = 7
         }
 
+        private const int GWL_STYLE = -16;
         private const int GWL_EXSTYLE = -20;
+        private const int WS_CHILD = 0x40000000;
+        private const int WS_POPUP = unchecked((int)0x80000000);
         private const int WS_EX_TOOLWINDOW = 0x00000080;
         private const int WS_EX_LAYERED = 0x00080000;
         private const int WS_EX_NOACTIVATE = 0x08000000;
@@ -88,6 +91,7 @@ namespace LiteWall
         private const uint SWP_NOSIZE = 0x0001;
         private const uint SWP_NOMOVE = 0x0002;
         private const uint SWP_NOACTIVATE = 0x0010;
+        private const uint SWP_FRAMECHANGED = 0x0020;
         private const uint SWP_SHOWWINDOW = 0x0040;
         private static readonly IntPtr HWND_BOTTOM = new IntPtr(1);
         private static readonly IntPtr DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = new IntPtr(-4);
@@ -528,9 +532,20 @@ namespace LiteWall
 
             bool parentIsProgman = (host == progman);
 
-            // Hide from Alt+Tab and prevent focus stealing.
-            // On Windows 11 24H2+ Raised Desktop (parent = Progman), WS_EX_LAYERED is required
-            // so DWM composites the child window visibly between SHELLDLL_DefView and WorkerW.
+            // On Windows 11 24H2/25H2/26H2+ Raised Desktop (parent = Progman with WS_EX_NOREDIRECTIONBITMAP),
+            // the embedded window MUST be a WS_CHILD + WS_EX_LAYERED child window (with WS_POPUP cleared)
+            // so DWM composites it visibly between SHELLDLL_DefView (icons) and child WorkerW (static wallpaper).
+            if (isRaisedDesktop24H2 || parentIsProgman)
+            {
+                int style = GetWindowLong(hwnd, GWL_STYLE);
+                int desiredWinStyle = (style & ~WS_POPUP) | WS_CHILD;
+                if (style != desiredWinStyle)
+                {
+                    SetWindowLong(hwnd, GWL_STYLE, desiredWinStyle);
+                }
+            }
+
+            // Hide from Alt+Tab and prevent focus stealing
             int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
             int desiredStyle = exStyle | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
             if (isRaisedDesktop24H2 || parentIsProgman)
@@ -553,12 +568,18 @@ namespace LiteWall
 
             PositionToBounds(hwnd, host, targetBounds);
 
-            // Place strictly behind SHELLDLL_DefView (desktop icons) and in front of child WorkerW
+            // Place strictly behind SHELLDLL_DefView (desktop icons) AND in front of child WorkerW
             if (parentIsProgman)
             {
                 IntPtr shellDefView = FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+                IntPtr childWorkerW = FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
                 IntPtr insertAfter = shellDefView != IntPtr.Zero ? shellDefView : HWND_BOTTOM;
-                SetWindowPos(hwnd, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                SetWindowPos(hwnd, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+
+                if (childWorkerW != IntPtr.Zero && childWorkerW != hwnd)
+                {
+                    SetWindowPos(childWorkerW, hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
             }
 
             return host;
