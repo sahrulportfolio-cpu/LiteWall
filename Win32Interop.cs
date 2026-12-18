@@ -22,8 +22,8 @@ namespace LiteWall
             get
             {
                 string orient = IsPortrait ? "Portrait" : "Landscape";
-                string prim = IsPrimary ? " • Utama" : "";
-                return string.Format("Monitor {0} ({1}x{2} • {3}{4})",
+                string prim = IsPrimary ? " • Primary" : "";
+                return string.Format("Monitor {0} ({1}×{2} • {3}{4})",
                     Index + 1, Bounds.Width, Bounds.Height, orient, prim);
             }
         }
@@ -560,7 +560,7 @@ namespace LiteWall
 
             if (pauseOnBattery && SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline)
             {
-                reason = "Mode Baterai (Hemat Daya)";
+                reason = "Battery Power";
                 return true;
             }
 
@@ -574,16 +574,16 @@ namespace LiteWall
                 switch (state)
                 {
                     case QUERY_USER_NOTIFICATION_STATE.QUNS_RUNNING_D3D_FULL_SCREEN:
-                        reason = "Game Fullscreen (Direct3D)";
+                        reason = "Fullscreen Game";
                         return true;
                     case QUERY_USER_NOTIFICATION_STATE.QUNS_BUSY:
-                        reason = "Aplikasi Fullscreen";
+                        reason = "Fullscreen App";
                         return true;
                     case QUERY_USER_NOTIFICATION_STATE.QUNS_PRESENTATION_MODE:
-                        reason = "Mode Presentasi";
+                        reason = "Presentation Mode";
                         return true;
                     case QUERY_USER_NOTIFICATION_STATE.QUNS_NOT_PRESENT:
-                        reason = "Layar Terkunci / Idle";
+                        reason = "Screen Locked";
                         return true;
                 }
             }

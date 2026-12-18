@@ -193,7 +193,7 @@ namespace LiteWall
                 Hide();
                 Win32Interop.RefreshDesktopWallpaper();
             }
-            string msg = e.ErrorException != null ? e.ErrorException.Message : "Format video tidak didukung Windows Media Foundation.";
+            string msg = e.ErrorException != null ? e.ErrorException.Message : "Video format is not supported by Windows Media Foundation.";
             var handler = MediaError;
             if (handler != null) handler(msg);
         }

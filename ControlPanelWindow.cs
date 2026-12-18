@@ -7,7 +7,6 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -22,22 +21,18 @@ namespace LiteWall
     {
         private static readonly string[] SupportedExts = { ".mp4", ".wmv", ".mov", ".avi", ".mkv", ".m4v" };
 
-        private static readonly string[] CardFooterTints =
-        {
-            "#182233", "#2A181E", "#1A2338", "#1C242B", "#2B1924",
-            "#16282E", "#211C33", "#1A2B24", "#292018", "#1A2536"
-        };
-
         private enum NavPage
         {
             Library,
             Favorites,
+            Discover,
             Monitors,
             Settings
         }
 
         private readonly AppConfig _config;
         private readonly List<LibraryItem> _library;
+        private readonly List<WallpaperSiteItem> _customSites;
         private readonly Action<string> _onVideoSelected;
         private readonly Action _onSettingsChanged;
         private readonly Action _onToggleManualPause;
@@ -55,22 +50,22 @@ namespace LiteWall
         private bool _isOptimizeBusy = false;
         private bool _optionsExpanded = false;
 
-        // Top / Status elements
+        // Status & sidebar controls
         private readonly Ellipse _statusDot;
         private readonly TextBlock _statusText;
-        private readonly Ellipse _railStatusDot;
-
-        // Left Nav buttons
-        private readonly Button _navFavoritesBtn;
+        private readonly Ellipse _sideStatusDot;
+        private readonly TextBlock _sideStatusText;
         private readonly Button _navLibraryBtn;
-        private readonly Button _navAddBtn;
+        private readonly Button _navFavoritesBtn;
+        private readonly Button _navDiscoverBtn;
         private readonly Button _navMonitorsBtn;
         private readonly Button _navSettingsBtn;
-        private readonly Button _railPauseBtn;
-        private readonly TextBlock _railPauseIcon;
+        private readonly TextBlock _libCountBadgeText;
+        private readonly Button _sidePauseBtn;
 
-        // Center page containers
+        // Center pages
         private readonly Grid _galleryPage;
+        private readonly Grid _discoverPage;
         private readonly ScrollViewer _monitorsPage;
         private readonly ScrollViewer _settingsPage;
 
@@ -78,20 +73,23 @@ namespace LiteWall
         private readonly TextBlock _galleryTitleText;
         private readonly TextBlock _galleryCountText;
         private readonly TextBox _searchBox;
+        private readonly TextBlock _searchPlaceholder;
         private readonly WrapPanel _cardGrid;
         private readonly Border _emptyStateCard;
+
+        // Discover page elements
+        private readonly WrapPanel _sitesGrid;
+        private readonly TextBlock _sitesCountText;
 
         // Right Inspector elements
         private readonly Border _inspectorPanel;
         private readonly Border _inspectorImageSurface;
-        private readonly TextBlock _inspectorPlaceholderIcon;
+        private readonly UIElement _inspectorPlaceholderIcon;
         private readonly TextBlock _inspectorTitle;
         private readonly TextBlock _inspectorSubtitle;
         private readonly Button _setWallpaperBtn;
-        private readonly TextBlock _setWallpaperLabel;
         private readonly Button _deleteBtn;
         private readonly Button _favBtn;
-        private readonly TextBlock _favBtnIcon;
         private readonly Button _optimizeCircleBtn;
         private readonly TextBlock _inspectorDesc;
         private readonly StackPanel _inspectorTagsPanel;
@@ -100,14 +98,15 @@ namespace LiteWall
         private readonly TextBlock _metaFormatText;
         private readonly TextBlock _metaDateText;
         private readonly StackPanel _quickOptionsBody;
-        private readonly TextBlock _quickOptionsChevron;
-        private readonly CheckBox _quickMuteCheck;
+        private readonly ContentControl _quickOptionsIconHost;
+        private readonly CheckBox _quickMuteSwitch;
         private readonly Slider _quickVolumeSlider;
         private readonly TextBlock _quickVolumeLabel;
 
         // Monitors page elements
         private readonly StackPanel _monitorVisualStrip;
-        private readonly ComboBox _monitorModeCombo;
+        private readonly Border[] _modeOptionCards = new Border[3];
+        private readonly Ellipse[] _modeOptionDots = new Ellipse[3];
         private readonly TextBlock _monitorHintText;
         private readonly TextBlock[] _monitorLabels = new TextBlock[AppConfig.MaxMonitors];
         private readonly ComboBox[] _monitorOrientCombos = new ComboBox[AppConfig.MaxMonitors];
@@ -115,12 +114,12 @@ namespace LiteWall
         // Settings page elements
         private readonly ComboBox _autoPauseCombo;
         private readonly ComboBox _stretchCombo;
-        private readonly CheckBox _muteCheck;
+        private readonly CheckBox _muteSwitch;
         private readonly Slider _volumeSlider;
         private readonly TextBlock _volumeLabel;
-        private readonly CheckBox _freeVramCheck;
-        private readonly CheckBox _batteryCheck;
-        private readonly CheckBox _startupCheck;
+        private readonly CheckBox _freeVramSwitch;
+        private readonly CheckBox _batterySwitch;
+        private readonly CheckBox _startupSwitch;
         private readonly Button _settingsOptimizeBtn;
 
         public ControlPanelWindow(
@@ -135,6 +134,7 @@ namespace LiteWall
         {
             _config = config;
             _library = library ?? new List<LibraryItem>();
+            _customSites = SiteManager.LoadCustomSites();
             _onVideoSelected = onVideoSelected;
             _onSettingsChanged = onSettingsChanged;
             _onToggleManualPause = onToggleManualPause;
@@ -142,24 +142,27 @@ namespace LiteWall
             _onUninstallRequested = onUninstallRequested;
             _onExitRequested = onExitRequested;
 
-            Title = "LiteWall — Live Wallpaper Studio";
-            Width = Math.Min(1140, Math.Max(920, SystemParameters.WorkArea.Width - 60));
-            Height = Math.Min(700, Math.Max(580, SystemParameters.WorkArea.Height - 60));
-            MinWidth = 900;
-            MinHeight = 560;
+            Title = "LiteWall";
+            Width = Math.Min(1180, Math.Max(960, SystemParameters.WorkArea.Width - 60));
+            Height = Math.Min(720, Math.Max(600, SystemParameters.WorkArea.Height - 60));
+            MinWidth = 940;
+            MinHeight = 580;
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.CanResize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            Background = BrushFromHex("#141820");
-            Foreground = BrushFromHex("#F1F5F9");
-            FontFamily = new FontFamily("Segoe UI");
+            Background = ShadcnUi.Bg;
+            Foreground = ShadcnUi.TextPrimary;
+            FontFamily = ShadcnUi.GetAppFontFamily();
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
             AllowDrop = true;
-            TrySetWindowIcon();
 
-            // Native Windows snap/drag/resize on frameless dark window
+            var appIconSource = TryLoadPurpleAppIcon();
+            if (appIconSource != null) Icon = appIconSource;
+
             WindowChrome.SetWindowChrome(this, new WindowChrome
             {
-                CaptionHeight = 38,
+                CaptionHeight = 42,
                 ResizeBorderThickness = new Thickness(6),
                 GlassFrameThickness = new Thickness(0),
                 CornerRadius = new CornerRadius(12)
@@ -168,81 +171,72 @@ namespace LiteWall
             DragOver += OnDragOver;
             Drop += OnDrop;
 
-            // Outer root container
             var outerBorder = new Border
             {
-                Background = BrushFromHex("#151921"),
-                BorderBrush = BrushFromHex("#252D3B"),
+                Background = ShadcnUi.Bg,
+                BorderBrush = ShadcnUi.Border,
                 BorderThickness = new Thickness(1)
             };
 
             var shellGrid = new Grid();
-            shellGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(38) }); // Custom titlebar
-            shellGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Body
+            shellGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(42) });
+            shellGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            // ==================== CUSTOM TITLEBAR ====================
-            var titleBar = new Grid
+            // ==================== TITLEBAR ====================
+            var titleBar = new Border
             {
-                Background = BrushFromHex("#151921"),
-                Margin = new Thickness(14, 0, 8, 0)
+                Background = ShadcnUi.Sidebar,
+                BorderBrush = ShadcnUi.Border,
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                Padding = new Thickness(14, 0, 10, 0)
             };
-            titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var titleGrid = new Grid();
+            titleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            titleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            titleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            // Left: Authentic Purple LiteWall Icon + Brand
             var brandStack = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            var brandBadge = new Border
+            if (appIconSource != null)
             {
-                Width = 18,
-                Height = 18,
-                CornerRadius = new CornerRadius(9),
-                Background = new LinearGradientBrush(
-                    (Color)ColorConverter.ConvertFromString("#3B82F6"),
-                    (Color)ColorConverter.ConvertFromString("#10B981"),
-                    45),
-                Margin = new Thickness(0, 0, 8, 0),
-                Child = new TextBlock
+                var logoImg = new System.Windows.Controls.Image
                 {
-                    Text = "▶",
-                    FontSize = 8,
-                    Foreground = Brushes.White,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(1, 0, 0, 0)
-                }
-            };
-            brandStack.Children.Add(brandBadge);
+                    Source = appIconSource,
+                    Width = 20,
+                    Height = 20,
+                    Margin = new Thickness(0, 0, 9, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                RenderOptions.SetBitmapScalingMode(logoImg, BitmapScalingMode.HighQuality);
+                brandStack.Children.Add(logoImg);
+            }
             brandStack.Children.Add(new TextBlock
             {
                 Text = "LiteWall",
-                FontSize = 12.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = BrushFromHex("#E2E8F0"),
+                FontSize = 13.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = ShadcnUi.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            brandStack.Children.Add(new TextBlock
-            {
-                Text = "v2.2",
-                FontSize = 10.5,
-                Foreground = BrushFromHex("#64748B"),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(6, 1, 0, 0)
-            });
+            var verBadge = ShadcnUi.CreateBadge("v2.3", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
+            verBadge.Margin = new Thickness(8, 0, 0, 0);
+            verBadge.VerticalAlignment = VerticalAlignment.Center;
+            brandStack.Children.Add(verBadge);
             Grid.SetColumn(brandStack, 0);
-            titleBar.Children.Add(brandStack);
+            titleGrid.Children.Add(brandStack);
 
-            // Live status pill in titlebar center-right
+            // Center-right: Status pill
             var statusPill = new Border
             {
-                Background = BrushFromHex("#1D2432"),
-                BorderBrush = BrushFromHex("#2A3447"),
+                Background = ShadcnUi.Elevated,
+                BorderBrush = ShadcnUi.Border,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(11),
-                Padding = new Thickness(10, 3, 10, 3),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(10, 4, 10, 4),
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Margin = new Thickness(0, 0, 12, 0)
@@ -252,594 +246,233 @@ namespace LiteWall
             {
                 Width = 7,
                 Height = 7,
-                Fill = BrushFromHex("#64748B"),
+                Fill = ShadcnUi.TextMuted,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 6, 0)
+                Margin = new Thickness(0, 0, 7, 0)
             };
             _statusText = new TextBlock
             {
-                Text = "Siap",
-                FontSize = 11,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = BrushFromHex("#CBD5E1"),
+                Text = "Ready",
+                FontSize = 11.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = ShadcnUi.TextSecondary,
                 VerticalAlignment = VerticalAlignment.Center
             };
             statusRow.Children.Add(_statusDot);
             statusRow.Children.Add(_statusText);
             statusPill.Child = statusRow;
             Grid.SetColumn(statusPill, 1);
-            titleBar.Children.Add(statusPill);
+            titleGrid.Children.Add(statusPill);
 
-            // Window control buttons (Min, Max, Close to Tray)
-            var winCtrlStack = new StackPanel
+            // Right: Crisp Lucide window buttons
+            var winCtrl = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            var minBtn = CreateTitleBarButton("─", "#242C3B", "Minimize");
+            var minBtn = CreateTitleBarIconBtn("minus", ShadcnUi.Elevated, "Minimize");
             minBtn.Click += (s, e) => WindowState = WindowState.Minimized;
-            var maxBtn = CreateTitleBarButton("□", "#242C3B", "Maximize / Restore");
+            var maxBtn = CreateTitleBarIconBtn("square", ShadcnUi.Elevated, "Maximize / Restore");
             maxBtn.Click += (s, e) =>
             {
                 WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
             };
-            var closeBtn = CreateTitleBarButton("✕", "#DC2626", "Tutup ke System Tray (Hemat RAM)");
+            var closeBtn = CreateTitleBarIconBtn("x", ShadcnUi.Destructive, "Hide to System Tray");
             closeBtn.Click += (s, e) => Close();
+            winCtrl.Children.Add(minBtn);
+            winCtrl.Children.Add(maxBtn);
+            winCtrl.Children.Add(closeBtn);
+            Grid.SetColumn(winCtrl, 2);
+            titleGrid.Children.Add(winCtrl);
 
-            winCtrlStack.Children.Add(minBtn);
-            winCtrlStack.Children.Add(maxBtn);
-            winCtrlStack.Children.Add(closeBtn);
-            Grid.SetColumn(winCtrlStack, 2);
-            titleBar.Children.Add(winCtrlStack);
-
+            titleBar.Child = titleGrid;
             Grid.SetRow(titleBar, 0);
             shellGrid.Children.Add(titleBar);
 
-            // ==================== 3-COLUMN BODY ====================
+            // ==================== MAIN BODY ====================
             var bodyGrid = new Grid();
-            bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) }); // Left Nav Rail
-            bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Center Canvas
-            bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Right Inspector (collapsible)
+            bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(216) }); // Clear shadcn Sidebar
+            bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Center Content
+            bodyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Right Inspector (Gallery only)
 
-            // -------------------- COLUMN 0: LEFT NAV RAIL --------------------
-            var railGrid = new Grid
+            // -------------------- SIDEBAR --------------------
+            var sidebarBorder = new Border
             {
-                Background = BrushFromHex("#151921"),
-                Margin = new Thickness(8, 4, 8, 12)
+                Background = ShadcnUi.Sidebar,
+                BorderBrush = ShadcnUi.Border,
+                BorderThickness = new Thickness(0, 0, 1, 0),
+                Padding = new Thickness(12, 14, 12, 12)
             };
-            railGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            railGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            railGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var sideGrid = new Grid();
+            sideGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            sideGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            sideGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-            var navStack = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+            var topSide = new StackPanel();
+            var addVideoSideBtn = ShadcnUi.CreateButton(
+                "Add Video", "plus", ShadcnUi.AccentDark, ShadcnUi.TextPrimary, ShadcnUi.Accent, null, 36, 8, 15);
+            addVideoSideBtn.Margin = new Thickness(0, 0, 0, 14);
+            addVideoSideBtn.Click += (s, e) => BrowseAndAddVideos();
+            topSide.Children.Add(addVideoSideBtn);
 
-            _navFavoritesBtn = CreateNavRailButton("★", "Favorites");
-            _navFavoritesBtn.Click += (s, e) => SwitchPage(NavPage.Favorites);
-
-            _navLibraryBtn = CreateNavRailButton("▦", "Library");
+            topSide.Children.Add(CreateSidebarSectionLabel("WORKSPACE"));
+            _navLibraryBtn = CreateSidebarNavButton("layout-grid", "Library", out _libCountBadgeText);
             _navLibraryBtn.Click += (s, e) => SwitchPage(NavPage.Library);
 
-            _navAddBtn = CreateNavRailButton("＋", "Tambah");
-            _navAddBtn.ToolTip = "Tambah 1 atau beberapa video ke Library";
-            _navAddBtn.Click += (s, e) => BrowseAndAddVideos();
+            TextBlock dummyB1, dummyB2, dummyB3, dummyB4;
+            _navFavoritesBtn = CreateSidebarNavButton("star", "Favorites", out dummyB1);
+            _navFavoritesBtn.Click += (s, e) => SwitchPage(NavPage.Favorites);
 
-            _navMonitorsBtn = CreateNavRailButton("▭", "Monitor");
+            _navDiscoverBtn = CreateSidebarNavButton("compass", "Discover 4K", out dummyB2);
+            _navDiscoverBtn.Click += (s, e) => SwitchPage(NavPage.Discover);
+
+            topSide.Children.Add(_navLibraryBtn);
+            topSide.Children.Add(_navFavoritesBtn);
+            topSide.Children.Add(_navDiscoverBtn);
+
+            var sysLabel = CreateSidebarSectionLabel("SYSTEM");
+            sysLabel.Margin = new Thickness(8, 14, 0, 6);
+            topSide.Children.Add(sysLabel);
+
+            _navMonitorsBtn = CreateSidebarNavButton("monitor", "Monitors", out dummyB3);
             _navMonitorsBtn.Click += (s, e) => SwitchPage(NavPage.Monitors);
 
-            _navSettingsBtn = CreateNavRailButton("⚙", "Settings");
+            _navSettingsBtn = CreateSidebarNavButton("settings", "Settings", out dummyB4);
             _navSettingsBtn.Click += (s, e) => SwitchPage(NavPage.Settings);
 
-            navStack.Children.Add(_navFavoritesBtn);
-            navStack.Children.Add(_navLibraryBtn);
-            navStack.Children.Add(_navAddBtn);
-            navStack.Children.Add(_navMonitorsBtn);
-            navStack.Children.Add(_navSettingsBtn);
+            topSide.Children.Add(_navMonitorsBtn);
+            topSide.Children.Add(_navSettingsBtn);
 
-            Grid.SetRow(navStack, 0);
-            railGrid.Children.Add(navStack);
+            Grid.SetRow(topSide, 0);
+            sideGrid.Children.Add(topSide);
 
-            // Bottom docked action pill (like the reference screenshot)
-            var bottomPill = new Border
-            {
-                Background = BrushFromHex("#10141B"),
-                BorderBrush = BrushFromHex("#232B3A"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(4, 6, 4, 6),
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
+            // Bottom clear Playback & Power Card (replaces unclear mini pill)
+            var bottomCard = ShadcnUi.CreateCard(10, 10);
+            bottomCard.Background = ShadcnUi.Card;
             var bottomStack = new StackPanel();
 
-            _railStatusDot = new Ellipse
-            {
-                Width = 6,
-                Height = 6,
-                Fill = BrushFromHex("#22C55E"),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 2, 0, 6),
-                ToolTip = "Status Wallpaper"
-            };
-            bottomStack.Children.Add(_railStatusDot);
-
-            _railPauseBtn = CreateCompactIconButton("⏸", out _railPauseIcon, "Pause / Resume Wallpaper");
-            _railPauseBtn.Click += (s, e) => { if (_onToggleManualPause != null) _onToggleManualPause(); };
-
-            TextBlock dummy1;
-            var railTrayBtn = CreateCompactIconButton("↓", out dummy1, "Tutup ke Tray (Hemat RAM)");
-            railTrayBtn.Click += (s, e) => Close();
-
-            TextBlock dummy2;
-            var railExitBtn = CreateCompactIconButton("✕", out dummy2, "Keluar LiteWall");
-            railExitBtn.Foreground = BrushFromHex("#FCA5A5");
-            railExitBtn.Click += (s, e) => { if (_onExitRequested != null) _onExitRequested(); };
-
-            bottomStack.Children.Add(_railPauseBtn);
-            bottomStack.Children.Add(railTrayBtn);
-            bottomStack.Children.Add(railExitBtn);
-            bottomPill.Child = bottomStack;
-
-            Grid.SetRow(bottomPill, 2);
-            railGrid.Children.Add(bottomPill);
-
-            Grid.SetColumn(railGrid, 0);
-            bodyGrid.Children.Add(railGrid);
-
-            // -------------------- COLUMN 1: CENTER CONTENT --------------------
-            var centerContainer = new Border
-            {
-                Background = BrushFromHex("#0D1017"),
-                BorderBrush = BrushFromHex("#1F2633"),
-                BorderThickness = new Thickness(1, 1, 1, 0),
-                CornerRadius = new CornerRadius(14, 14, 0, 0),
-                ClipToBounds = true
-            };
-            var centerHost = new Grid();
-
-            // --- PAGE A: GALLERY (Library & Favorites) ---
-            _galleryPage = new Grid { Margin = new Thickness(18, 16, 14, 10) };
-            _galleryPage.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            _galleryPage.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
-            var galleryHeader = new Grid { Margin = new Thickness(0, 0, 4, 14) };
-            galleryHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            galleryHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            galleryHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var headerTitleStack = new StackPanel
+            var sideStatRow = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center
+                Margin = new Thickness(2, 0, 0, 9)
             };
-            _galleryTitleText = new TextBlock
+            _sideStatusDot = new Ellipse
             {
-                Text = "Library",
-                FontSize = 20,
-                FontWeight = FontWeights.Bold,
-                Foreground = Brushes.White
-            };
-            _galleryCountText = new TextBlock
-            {
-                Text = "0 video",
-                FontSize = 12,
-                Foreground = BrushFromHex("#64748B"),
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(10, 0, 0, 3)
-            };
-            headerTitleStack.Children.Add(_galleryTitleText);
-            headerTitleStack.Children.Add(_galleryCountText);
-            Grid.SetColumn(headerTitleStack, 0);
-            galleryHeader.Children.Add(headerTitleStack);
-
-            // Search box
-            var searchBorder = new Border
-            {
-                Background = BrushFromHex("#161B25"),
-                BorderBrush = BrushFromHex("#252E3F"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(16),
-                Width = 210,
-                Height = 32,
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(10, 0, 10, 0),
-                Padding = new Thickness(10, 0, 10, 0)
-            };
-            var searchInner = new Grid();
-            searchInner.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            searchInner.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            searchInner.Children.Add(new TextBlock
-            {
-                Text = "🔍",
-                FontSize = 11,
-                Foreground = BrushFromHex("#64748B"),
+                Width = 7,
+                Height = 7,
+                Fill = ShadcnUi.TextMuted,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 6, 0)
-            });
-            _searchBox = new TextBox
-            {
-                Background = Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Foreground = BrushFromHex("#E2E8F0"),
-                CaretBrush = BrushFromHex("#93C5FD"),
-                FontSize = 12,
-                VerticalContentAlignment = VerticalAlignment.Center
+                Margin = new Thickness(0, 0, 7, 0)
             };
-            _searchBox.TextChanged += (s, e) =>
+            _sideStatusText = new TextBlock
             {
-                _searchQuery = (_searchBox.Text ?? "").Trim();
-                RebuildGalleryCards();
+                Text = "Ready",
+                FontSize = 11.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = ShadcnUi.TextSecondary,
+                TextTrimming = TextTrimming.CharacterEllipsis
             };
-            Grid.SetColumn(_searchBox, 1);
-            searchInner.Children.Add(_searchBox);
-            searchBorder.Child = searchInner;
-            Grid.SetColumn(searchBorder, 1);
-            galleryHeader.Children.Add(searchBorder);
+            sideStatRow.Children.Add(_sideStatusDot);
+            sideStatRow.Children.Add(_sideStatusText);
+            bottomStack.Children.Add(sideStatRow);
 
-            var addVideoPill = CreatePillButton("＋ Tambah Video", "#93C5FD", "#0F172A", "#BFDBFE");
-            addVideoPill.Height = 32;
-            addVideoPill.Padding = new Thickness(14, 0, 14, 0);
-            addVideoPill.Click += (s, e) => BrowseAndAddVideos();
-            Grid.SetColumn(addVideoPill, 2);
-            galleryHeader.Children.Add(addVideoPill);
+            _sidePauseBtn = ShadcnUi.CreateButton(
+                "Pause Wallpaper", "pause", ShadcnUi.Elevated, ShadcnUi.TextPrimary, ShadcnUi.MutedBg, ShadcnUi.Border, 32, 7, 14);
+            _sidePauseBtn.Margin = new Thickness(0, 0, 0, 7);
+            _sidePauseBtn.Click += (s, e) => { if (_onToggleManualPause != null) _onToggleManualPause(); };
+            bottomStack.Children.Add(_sidePauseBtn);
 
-            Grid.SetRow(galleryHeader, 0);
-            _galleryPage.Children.Add(galleryHeader);
+            var quickRow = new Grid();
+            quickRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            quickRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            quickRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            var galleryBodyGrid = new Grid();
-            _cardGrid = new WrapPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Margin = new Thickness(0, 0, 4, 16)
-            };
-            var cardScroll = new ScrollViewer
-            {
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Content = _cardGrid
-            };
-            galleryBodyGrid.Children.Add(cardScroll);
+            var traySideBtn = ShadcnUi.CreateButton(
+                "Tray", "minimize-2", ShadcnUi.Elevated, ShadcnUi.TextSecondary, ShadcnUi.MutedBg, ShadcnUi.Border, 30, 7, 13);
+            traySideBtn.Padding = new Thickness(6, 0, 6, 0);
+            traySideBtn.ToolTip = "Hide to System Tray (Low RAM)";
+            traySideBtn.Click += (s, e) => Close();
+            Grid.SetColumn(traySideBtn, 0);
+            quickRow.Children.Add(traySideBtn);
 
-            // Empty state dropzone
-            _emptyStateCard = new Border
-            {
-                Background = BrushFromHex("#131823"),
-                BorderBrush = BrushFromHex("#263246"),
-                BorderThickness = new Thickness(1.5),
-                CornerRadius = new CornerRadius(16),
-                Padding = new Thickness(28),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                Visibility = Visibility.Collapsed
-            };
-            var emptyStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-            emptyStack.Children.Add(new TextBlock
-            {
-                Text = "🎬",
-                FontSize = 36,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 0, 0, 10)
-            });
-            emptyStack.Children.Add(new TextBlock
-            {
-                Text = "Belum ada video wallpaper",
-                FontSize = 16,
-                FontWeight = FontWeights.Bold,
-                Foreground = Brushes.White,
-                HorizontalAlignment = HorizontalAlignment.Center
-            });
-            emptyStack.Children.Add(new TextBlock
-            {
-                Text = "Tarik & lepas file .mp4 / .wmv / .mov ke jendela ini,\natau klik tombol di bawah untuk menambah ke Library.",
-                FontSize = 12,
-                Foreground = BrushFromHex("#94A3B8"),
-                TextAlignment = TextAlignment.Center,
-                Margin = new Thickness(0, 6, 0, 16)
-            });
-            var emptyAddBtn = CreatePillButton("＋ Pilih Video dari Komputer", "#93C5FD", "#0F172A", "#BFDBFE");
-            emptyAddBtn.Height = 36;
-            emptyAddBtn.Padding = new Thickness(18, 0, 18, 0);
-            emptyAddBtn.HorizontalAlignment = HorizontalAlignment.Center;
-            emptyAddBtn.Click += (s, e) => BrowseAndAddVideos();
-            emptyStack.Children.Add(emptyAddBtn);
-            _emptyStateCard.Child = emptyStack;
-            galleryBodyGrid.Children.Add(_emptyStateCard);
+            var quitSideBtn = ShadcnUi.CreateButton(
+                "Quit", "power", ShadcnUi.DestructiveSoft, ShadcnUi.DestructiveText, ShadcnUi.Hex("#3D1A1E"), ShadcnUi.Hex("#4B1D24"), 30, 7, 13);
+            quitSideBtn.Padding = new Thickness(6, 0, 6, 0);
+            quitSideBtn.ToolTip = "Exit LiteWall and restore static wallpaper";
+            quitSideBtn.Click += (s, e) => { if (_onExitRequested != null) _onExitRequested(); };
+            Grid.SetColumn(quitSideBtn, 2);
+            quickRow.Children.Add(quitSideBtn);
 
-            Grid.SetRow(galleryBodyGrid, 1);
-            _galleryPage.Children.Add(galleryBodyGrid);
+            bottomStack.Children.Add(quickRow);
+            bottomCard.Child = bottomStack;
+            Grid.SetRow(bottomCard, 2);
+            sideGrid.Children.Add(bottomCard);
+
+            sidebarBorder.Child = sideGrid;
+            Grid.SetColumn(sidebarBorder, 0);
+            bodyGrid.Children.Add(sidebarBorder);
+
+            // -------------------- CENTER CONTENT HOST --------------------
+            var centerHost = new Grid { Background = ShadcnUi.Bg };
+
+            // PAGE 1: GALLERY (Library & Favorites)
+            _galleryPage = BuildGalleryPage(
+                out _galleryTitleText,
+                out _galleryCountText,
+                out _searchBox,
+                out _searchPlaceholder,
+                out _cardGrid,
+                out _emptyStateCard);
             centerHost.Children.Add(_galleryPage);
 
-            // --- PAGE B: MONITORS (Multi-Monitor & Portrait/Landscape) ---
-            _monitorsPage = BuildMonitorsPage(
-                out _monitorVisualStrip,
-                out _monitorModeCombo,
-                out _monitorHintText);
+            // PAGE 2: DISCOVER (4K Wallpaper Websites + Add Custom URL)
+            _discoverPage = BuildDiscoverPage(out _sitesGrid, out _sitesCountText);
+            _discoverPage.Visibility = Visibility.Collapsed;
+            centerHost.Children.Add(_discoverPage);
+
+            // PAGE 3: MONITORS (Full-width 2-column balanced layout)
+            _monitorsPage = BuildMonitorsPage(out _monitorVisualStrip, out _monitorHintText);
             _monitorsPage.Visibility = Visibility.Collapsed;
             centerHost.Children.Add(_monitorsPage);
 
-            // --- PAGE C: SETTINGS ---
+            // PAGE 4: SETTINGS (Full-width 2-column shadcn bento grid)
             _settingsPage = BuildSettingsPage(
                 out _autoPauseCombo,
                 out _stretchCombo,
-                out _muteCheck,
+                out _muteSwitch,
                 out _volumeSlider,
                 out _volumeLabel,
-                out _freeVramCheck,
-                out _batteryCheck,
-                out _startupCheck,
+                out _freeVramSwitch,
+                out _batterySwitch,
+                out _startupSwitch,
                 out _settingsOptimizeBtn);
             _settingsPage.Visibility = Visibility.Collapsed;
             centerHost.Children.Add(_settingsPage);
 
-            centerContainer.Child = centerHost;
-            Grid.SetColumn(centerContainer, 1);
-            bodyGrid.Children.Add(centerContainer);
+            Grid.SetColumn(centerHost, 1);
+            bodyGrid.Children.Add(centerHost);
 
-            // -------------------- COLUMN 2: RIGHT INSPECTOR PANEL --------------------
-            _inspectorPanel = new Border
-            {
-                Width = 308,
-                Background = BrushFromHex("#151921"),
-                Padding = new Thickness(16, 14, 16, 14)
-            };
-            var inspScroll = new ScrollViewer
-            {
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
-            };
-            var inspStack = new StackPanel();
-
-            // Large rounded preview
-            var previewBorder = new Border
-            {
-                Height = 205,
-                CornerRadius = new CornerRadius(14),
-                Background = BrushFromHex("#0E131D"),
-                BorderBrush = BrushFromHex("#242E40"),
-                BorderThickness = new Thickness(1),
-                ClipToBounds = true,
-                Margin = new Thickness(0, 0, 0, 14)
-            };
-            var previewGrid = new Grid();
-            _inspectorPlaceholderIcon = new TextBlock
-            {
-                Text = "🎞",
-                FontSize = 34,
-                Foreground = BrushFromHex("#3B4A63"),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            previewGrid.Children.Add(_inspectorPlaceholderIcon);
-
-            _inspectorImageSurface = new Border
-            {
-                CornerRadius = new CornerRadius(13),
-                Background = Brushes.Transparent
-            };
-            previewGrid.Children.Add(_inspectorImageSurface);
-
-            // Bottom-right circular "Open file location" button (mirrors magnifying glass in screenshot)
-            var openFolderBtn = CreateCircleButton("📂", "#D8E8FA", "#0F172A", "#FFFFFF", 30);
-            openFolderBtn.HorizontalAlignment = HorizontalAlignment.Right;
-            openFolderBtn.VerticalAlignment = VerticalAlignment.Bottom;
-            openFolderBtn.Margin = new Thickness(0, 0, 10, 10);
-            openFolderBtn.ToolTip = "Buka lokasi file di Explorer";
-            openFolderBtn.Click += (s, e) => OpenSelectedInExplorer();
-            previewGrid.Children.Add(openFolderBtn);
-
-            previewBorder.Child = previewGrid;
-            inspStack.Children.Add(previewBorder);
-
-            // Title + Subtitle
-            _inspectorTitle = new TextBlock
-            {
-                Text = "Pilih Wallpaper",
-                FontSize = 17,
-                FontWeight = FontWeights.Bold,
-                Foreground = Brushes.White,
-                TextAlignment = TextAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            inspStack.Children.Add(_inspectorTitle);
-
-            _inspectorSubtitle = new TextBlock
-            {
-                Text = "Belum ada video dipilih",
-                FontSize = 11.5,
-                Foreground = BrushFromHex("#94A3B8"),
-                TextAlignment = TextAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                Margin = new Thickness(0, 3, 0, 14)
-            };
-            inspStack.Children.Add(_inspectorSubtitle);
-
-            // Action Row: [ Set ] (Delete) (Star) (Optimize)
-            var actionRow = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 0, 0, 12)
-            };
-
-            _setWallpaperLabel = new TextBlock
-            {
-                Text = "🖼  Set",
-                FontSize = 13,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = BrushFromHex("#0F172A"),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            _setWallpaperBtn = CreatePillButtonContent(_setWallpaperLabel, "#93C5FD", "#BFDBFE");
-            _setWallpaperBtn.Width = 134;
-            _setWallpaperBtn.Height = 36;
-            _setWallpaperBtn.Margin = new Thickness(0, 0, 8, 0);
-            _setWallpaperBtn.Click += (s, e) => ApplySelectedWallpaper();
-
-            _deleteBtn = CreateCircleButton("🗑", "#FCA5A5", "#7F1D1D", "#FECACA", 36);
-            _deleteBtn.Margin = new Thickness(0, 0, 8, 0);
-            _deleteBtn.ToolTip = "Hapus dari Library (file asli tetap aman)";
-            _deleteBtn.Click += (s, e) => RemoveSelectedFromLibrary();
-
-            _favBtn = CreateCircleButton("☆", "#93C5FD", "#0F172A", "#BFDBFE", 36, out _favBtnIcon);
-            _favBtn.Margin = new Thickness(0, 0, 8, 0);
-            _favBtn.ToolTip = "Tandai sebagai Favorit";
-            _favBtn.Click += (s, e) => ToggleSelectedFavorite();
-
-            _optimizeCircleBtn = CreateCircleButton("⚡", "#93C5FD", "#0F172A", "#BFDBFE", 36);
-            _optimizeCircleBtn.ToolTip = "Optimalkan ke resolusi layar 30fps (hemat GPU/VRAM, butuh FFmpeg)";
-            _optimizeCircleBtn.Click += (s, e) => OptimizeSelectedVideo();
-
-            actionRow.Children.Add(_setWallpaperBtn);
-            actionRow.Children.Add(_deleteBtn);
-            actionRow.Children.Add(_favBtn);
-            actionRow.Children.Add(_optimizeCircleBtn);
-            inspStack.Children.Add(actionRow);
-
-            // Description line
-            _inspectorDesc = new TextBlock
-            {
-                Text = "Klik Set untuk memasang video ini sebagai live wallpaper desktop.",
-                FontSize = 11.5,
-                Foreground = BrushFromHex("#94A3B8"),
-                TextAlignment = TextAlignment.Center,
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(4, 0, 4, 14)
-            };
-            inspStack.Children.Add(_inspectorDesc);
-
-            // Metadata Info Card (slate-blue card matching screenshot)
-            var metaCard = new Border
-            {
-                Background = BrushFromHex("#1A2D46"),
-                BorderBrush = BrushFromHex("#284366"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(12),
-                Margin = new Thickness(0, 0, 0, 12)
-            };
-            var metaStack = new StackPanel();
-
-            _inspectorTagsPanel = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Margin = new Thickness(0, 0, 0, 10)
-            };
-            metaStack.Children.Add(_inspectorTagsPanel);
-
-            metaStack.Children.Add(new Border
-            {
-                Height = 1,
-                Background = BrushFromHex("#2A4466"),
-                Margin = new Thickness(0, 0, 0, 10)
-            });
-
-            var metaGrid = new Grid();
-            metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            metaGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            metaGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-
-            _metaStatusText = CreateMetaItem(metaGrid, 0, 0, "★", "Siap");
-            _metaSizeText = CreateMetaItem(metaGrid, 0, 1, "💾", "—");
-            _metaFormatText = CreateMetaItem(metaGrid, 1, 0, "🎞", "Video");
-            _metaDateText = CreateMetaItem(metaGrid, 1, 1, "📅", "—");
-
-            metaStack.Children.Add(metaGrid);
-            metaCard.Child = metaStack;
-            inspStack.Children.Add(metaCard);
-
-            // Bottom "Options" expandable card (matches screenshot's "Options" bar)
-            var optionsCard = new Border
-            {
-                Background = BrushFromHex("#10141C"),
-                BorderBrush = BrushFromHex("#242D3E"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(12, 9, 12, 9)
-            };
-            var optionsRoot = new StackPanel();
-
-            var optionsHeaderGrid = new Grid { Cursor = Cursors.Hand };
-            optionsHeaderGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            optionsHeaderGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            optionsHeaderGrid.Children.Add(new TextBlock
-            {
-                Text = "Options",
-                FontSize = 12.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = BrushFromHex("#E2E8F0"),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-            _quickOptionsChevron = new TextBlock
-            {
-                Text = "⚙",
-                FontSize = 13,
-                Foreground = BrushFromHex("#94A3B8"),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(_quickOptionsChevron, 1);
-            optionsHeaderGrid.Children.Add(_quickOptionsChevron);
-            optionsHeaderGrid.MouseLeftButtonUp += (s, e) =>
-            {
-                _optionsExpanded = !_optionsExpanded;
-                _quickOptionsBody.Visibility = _optionsExpanded ? Visibility.Visible : Visibility.Collapsed;
-                _quickOptionsChevron.Text = _optionsExpanded ? "▴" : "⚙";
-            };
-            optionsRoot.Children.Add(optionsHeaderGrid);
-
-            _quickOptionsBody = new StackPanel
-            {
-                Visibility = Visibility.Collapsed,
-                Margin = new Thickness(0, 10, 0, 2)
-            };
-
-            _quickMuteCheck = new CheckBox
-            {
-                Content = "Mute Audio Wallpaper",
-                Foreground = BrushFromHex("#CBD5E1"),
-                FontSize = 11.5,
-                Margin = new Thickness(0, 0, 0, 8)
-            };
-            _quickMuteCheck.Checked += OnQuickAudioChanged;
-            _quickMuteCheck.Unchecked += OnQuickAudioChanged;
-            _quickOptionsBody.Children.Add(_quickMuteCheck);
-
-            var quickVolGrid = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-            quickVolGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            quickVolGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            _quickVolumeSlider = new Slider
-            {
-                Minimum = 0,
-                Maximum = 100,
-                TickFrequency = 5,
-                IsSnapToTickEnabled = true,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            _quickVolumeSlider.ValueChanged += OnQuickVolumeChanged;
-            _quickVolumeLabel = new TextBlock
-            {
-                Text = "Mute",
-                Width = 34,
-                FontSize = 11,
-                TextAlignment = TextAlignment.Right,
-                Foreground = BrushFromHex("#94A3B8"),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(6, 0, 0, 0)
-            };
-            Grid.SetColumn(_quickVolumeLabel, 1);
-            quickVolGrid.Children.Add(_quickVolumeSlider);
-            quickVolGrid.Children.Add(_quickVolumeLabel);
-            _quickOptionsBody.Children.Add(quickVolGrid);
-
-            var openMonShortcut = CreatePillButton("▭ Atur Multi-Monitor & Orientasi", "#1D283A", "#CBD5E1", "#26354D");
-            openMonShortcut.Height = 30;
-            openMonShortcut.Click += (s, e) => SwitchPage(NavPage.Monitors);
-            _quickOptionsBody.Children.Add(openMonShortcut);
-
-            optionsRoot.Children.Add(_quickOptionsBody);
-            optionsCard.Child = optionsRoot;
-            inspStack.Children.Add(optionsCard);
-
-            inspScroll.Content = inspStack;
-            _inspectorPanel.Child = inspScroll;
+            // -------------------- RIGHT INSPECTOR (Gallery only) --------------------
+            _inspectorPanel = BuildInspectorPanel(
+                out _inspectorImageSurface,
+                out _inspectorPlaceholderIcon,
+                out _inspectorTitle,
+                out _inspectorSubtitle,
+                out _setWallpaperBtn,
+                out _deleteBtn,
+                out _favBtn,
+                out _optimizeCircleBtn,
+                out _inspectorDesc,
+                out _inspectorTagsPanel,
+                out _metaStatusText,
+                out _metaSizeText,
+                out _metaFormatText,
+                out _metaDateText,
+                out _quickOptionsBody,
+                out _quickOptionsIconHost,
+                out _quickMuteSwitch,
+                out _quickVolumeSlider,
+                out _quickVolumeLabel);
             Grid.SetColumn(_inspectorPanel, 2);
             bodyGrid.Children.Add(_inspectorPanel);
 
@@ -849,11 +482,7 @@ namespace LiteWall
             outerBorder.Child = shellGrid;
             Content = outerBorder;
 
-            // Select active video by default if present in library
-            _selectedItem = _library.FirstOrDefault(i =>
-                !string.IsNullOrEmpty(_config.VideoPath) &&
-                string.Equals(i.FilePath, _config.VideoPath, StringComparison.OrdinalIgnoreCase))
-                ?? _library.FirstOrDefault();
+            _selectedItem = _library.FirstOrDefault(i => IsCurrentlyActive(i.FilePath)) ?? _library.FirstOrDefault();
 
             SyncFromConfig();
             SwitchPage(NavPage.Library);
@@ -861,112 +490,414 @@ namespace LiteWall
 
         // ==================== PAGE BUILDERS ====================
 
-        private ScrollViewer BuildMonitorsPage(
-            out StackPanel visualStrip,
-            out ComboBox modeCombo,
-            out TextBlock hintText)
+        private Grid BuildGalleryPage(
+            out TextBlock titleText,
+            out TextBlock countText,
+            out TextBox searchBox,
+            out TextBlock searchPlaceholder,
+            out WrapPanel cardGrid,
+            out Border emptyCard)
+        {
+            var page = new Grid { Margin = new Thickness(22, 18, 16, 12) };
+            page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            var header = new Grid { Margin = new Thickness(0, 0, 6, 16) };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var titleStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            titleText = new TextBlock
+            {
+                Text = "Library",
+                FontSize = 21,
+                FontWeight = FontWeights.Bold,
+                Foreground = ShadcnUi.TextPrimary
+            };
+            countText = new TextBlock
+            {
+                Text = "0 videos",
+                FontSize = 12,
+                Foreground = ShadcnUi.TextMuted,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(10, 0, 0, 3)
+            };
+            titleStack.Children.Add(titleText);
+            titleStack.Children.Add(countText);
+            Grid.SetColumn(titleStack, 0);
+            header.Children.Add(titleStack);
+
+            // shadcn Search Input
+            var searchBorder = new Border
+            {
+                Background = ShadcnUi.Card,
+                BorderBrush = ShadcnUi.Border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Width = 220,
+                Height = 34,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(12, 0, 0, 0),
+                Padding = new Thickness(10, 0, 10, 0)
+            };
+            var sGrid = new Grid();
+            sGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            sGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var sIcon = (FrameworkElement)LucideIcons.Create("search", 14, ShadcnUi.TextMuted);
+            sIcon.Margin = new Thickness(0, 0, 8, 0);
+            sGrid.Children.Add(sIcon);
+
+            var tbHost = new Grid();
+            var ph = new TextBlock
+            {
+                Text = "Search wallpapers...",
+                FontSize = 12,
+                Foreground = ShadcnUi.TextMuted,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            var sb = new TextBox
+            {
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Foreground = ShadcnUi.TextPrimary,
+                CaretBrush = ShadcnUi.Accent,
+                FontSize = 12,
+                VerticalContentAlignment = VerticalAlignment.Center
+            };
+            sb.TextChanged += (s, e) =>
+            {
+                _searchQuery = (sb.Text ?? "").Trim();
+                ph.Visibility = string.IsNullOrEmpty(sb.Text) ? Visibility.Visible : Visibility.Collapsed;
+                RebuildGalleryCards();
+            };
+            tbHost.Children.Add(ph);
+            tbHost.Children.Add(sb);
+            Grid.SetColumn(tbHost, 1);
+            sGrid.Children.Add(tbHost);
+            searchBorder.Child = sGrid;
+            Grid.SetColumn(searchBorder, 2);
+            header.Children.Add(searchBorder);
+
+            searchBox = sb;
+            searchPlaceholder = ph;
+
+            Grid.SetRow(header, 0);
+            page.Children.Add(header);
+
+            var body = new Grid();
+            cardGrid = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 4, 16) };
+            body.Children.Add(new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = cardGrid
+            });
+
+            emptyCard = ShadcnUi.CreateCard(28, 14);
+            emptyCard.HorizontalAlignment = HorizontalAlignment.Center;
+            emptyCard.VerticalAlignment = VerticalAlignment.Center;
+            emptyCard.Visibility = Visibility.Collapsed;
+            var es = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            var eIconWrap = new Border
+            {
+                Width = 48,
+                Height = 48,
+                CornerRadius = new CornerRadius(12),
+                Background = ShadcnUi.AccentSoft,
+                BorderBrush = ShadcnUi.AccentBorder,
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 0, 12),
+                Child = LucideIcons.Create("film", 22, ShadcnUi.Accent)
+            };
+            es.Children.Add(eIconWrap);
+            es.Children.Add(new TextBlock
+            {
+                Text = "No video wallpapers yet",
+                FontSize = 15,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ShadcnUi.TextPrimary,
+                HorizontalAlignment = HorizontalAlignment.Center
+            });
+            es.Children.Add(new TextBlock
+            {
+                Text = "Drag & drop .mp4 / .wmv / .mov files here, or browse from Discover 4K.",
+                FontSize = 12,
+                Foreground = ShadcnUi.TextSecondary,
+                TextAlignment = TextAlignment.Center,
+                Margin = new Thickness(0, 6, 0, 16)
+            });
+            var eRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            var eAdd = ShadcnUi.CreateButton("Add Video", "plus", ShadcnUi.AccentDark, ShadcnUi.TextPrimary, ShadcnUi.Accent, null, 34, 8, 14);
+            eAdd.Margin = new Thickness(0, 0, 8, 0);
+            eAdd.Click += (s, e) => BrowseAndAddVideos();
+            var eDisc = ShadcnUi.CreateButton("Discover 4K Sites", "compass", ShadcnUi.Elevated, ShadcnUi.TextPrimary, ShadcnUi.MutedBg, ShadcnUi.Border, 34, 8, 14);
+            eDisc.Click += (s, e) => SwitchPage(NavPage.Discover);
+            eRow.Children.Add(eAdd);
+            eRow.Children.Add(eDisc);
+            es.Children.Add(eRow);
+            emptyCard.Child = es;
+            body.Children.Add(emptyCard);
+
+            Grid.SetRow(body, 1);
+            page.Children.Add(body);
+            return page;
+        }
+
+        private Grid BuildDiscoverPage(out WrapPanel sitesGrid, out TextBlock sitesCountText)
+        {
+            var page = new Grid { Margin = new Thickness(24, 20, 24, 16) };
+            page.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            page.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            var header = new Grid { Margin = new Thickness(0, 0, 0, 18) };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var tStack = new StackPanel();
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = "Discover 4K Wallpapers",
+                FontSize = 21,
+                FontWeight = FontWeights.Bold,
+                Foreground = ShadcnUi.TextPrimary
+            });
+            sitesCountText = new TextBlock
+            {
+                Text = "4 sites",
+                FontSize = 12,
+                Foreground = ShadcnUi.TextMuted,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(10, 0, 0, 3)
+            };
+            titleRow.Children.Add(sitesCountText);
+            tStack.Children.Add(titleRow);
+            tStack.Children.Add(new TextBlock
+            {
+                Text = "Curated websites to download high-quality 4K live wallpapers. Click any card to open in your browser.",
+                FontSize = 12.5,
+                Foreground = ShadcnUi.TextSecondary,
+                Margin = new Thickness(0, 4, 0, 0)
+            });
+            Grid.SetColumn(tStack, 0);
+            header.Children.Add(tStack);
+
+            var addUrlBtn = ShadcnUi.CreateButton("Add Custom URL", "plus", ShadcnUi.AccentDark, ShadcnUi.TextPrimary, ShadcnUi.Accent, null, 36, 8, 15);
+            addUrlBtn.VerticalAlignment = VerticalAlignment.Center;
+            addUrlBtn.Click += (s, e) => PromptAddCustomSite();
+            Grid.SetColumn(addUrlBtn, 1);
+            header.Children.Add(addUrlBtn);
+
+            Grid.SetRow(header, 0);
+            page.Children.Add(header);
+
+            sitesGrid = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 20) };
+            var scroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = sitesGrid
+            };
+            Grid.SetRow(scroll, 1);
+            page.Children.Add(scroll);
+            return page;
+        }
+
+        private ScrollViewer BuildMonitorsPage(out StackPanel visualStrip, out TextBlock hintText)
         {
             var scroll = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
             };
-            var root = new StackPanel { Margin = new Thickness(24, 20, 24, 24), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left };
+            var root = new StackPanel { Margin = new Thickness(24, 20, 24, 24) };
 
             root.Children.Add(new TextBlock
             {
-                Text = "Multi-Monitor & Orientasi",
-                FontSize = 20,
+                Text = "Monitors & Orientation",
+                FontSize = 21,
                 FontWeight = FontWeights.Bold,
-                Foreground = Brushes.White
+                Foreground = ShadcnUi.TextPrimary
             });
             root.Children.Add(new TextBlock
             {
-                Text = "Mendukung hingga 3 monitor — pilih Duplikat atau Nyambung (Span) dengan pengaturan Landscape & Portrait.",
-                FontSize = 12,
-                Foreground = BrushFromHex("#94A3B8"),
-                Margin = new Thickness(0, 4, 0, 16)
+                Text = "Configure up to 3 displays — duplicate across monitors or span one continuous video with Portrait & Landscape control.",
+                FontSize = 12.5,
+                Foreground = ShadcnUi.TextSecondary,
+                Margin = new Thickness(0, 4, 0, 18)
             });
 
-            // Visual monitor layout preview card
-            var visCard = CreateSectionCard("SUSUNAN MONITOR TERDETEKSI");
+            // Full-width balanced 2-column grid (zero wasted space)
+            var cols = new Grid();
+            cols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.1, GridUnitType.Star) });
+            cols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+            cols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.0, GridUnitType.Star) });
+
+            // LEFT COLUMN: Visual Topology + Mode Selector Cards
+            var leftCol = new StackPanel();
+
+            var visCard = ShadcnUi.CreateCard(18, 12);
+            visCard.Margin = new Thickness(0, 0, 0, 16);
+            var visStack = new StackPanel();
+            visStack.Children.Add(CreateCardHeading("Display Topology", "Detected active screens (max 3)"));
+            var visCanvas = new Border
+            {
+                Background = ShadcnUi.Bg,
+                BorderBrush = ShadcnUi.Border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(14, 20, 14, 20),
+                Margin = new Thickness(0, 12, 0, 0)
+            };
             visualStrip = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 6, 0, 6)
+                HorizontalAlignment = HorizontalAlignment.Center
             };
-            ((StackPanel)visCard.Child).Children.Add(visualStrip);
-            root.Children.Add(visCard);
+            visCanvas.Child = visualStrip;
+            visStack.Children.Add(visCanvas);
+            visCard.Child = visStack;
+            leftCol.Children.Add(visCard);
 
-            // Mode & Per-Monitor Orientation card
-            var cfgCard = CreateSectionCard("PENGATURAN MODE & ORIENTASI (MAKS. 3 LAYAR)");
-            var cfgStack = (StackPanel)cfgCard.Child;
+            // Display Mode Radio Cards (cleaner & more intuitive than a dropdown)
+            var modeCard = ShadcnUi.CreateCard(18, 12);
+            var modeStack = new StackPanel();
+            modeStack.Children.Add(CreateCardHeading("Multi-Monitor Mode", "Choose how wallpaper is distributed across displays"));
 
-            cfgStack.Children.Add(CreateLabel("Mode Tampilan Multi-Monitor:"));
-            modeCombo = CreateComboBox(new[]
+            string[] modeTitles = { "Primary Display Only", "Duplicate Across Monitors", "Span Continuously (Connected)" };
+            string[] modeDescs =
             {
-                "Monitor Utama Saja (1 Layar)",
-                "Duplikat ke Semua Monitor (Maks. 3 Monitor)",
-                "Nyambung / Span ke Semua Monitor (Maks. 3 Monitor)"
-            });
-            modeCombo.SelectionChanged += (s, e) =>
-            {
-                if (_isUpdatingUi) return;
-                _config.MonitorMode = (MultiMonitorMode)_monitorModeCombo.SelectedIndex;
-                UpdateMonitorControlsState();
-                if (_onSettingsChanged != null) _onSettingsChanged();
+                "Render live wallpaper on your primary monitor only.",
+                "Play the same video on up to 3 monitors with independent orientation.",
+                "Stretch one seamless video across all active monitors (max 3)."
             };
-            cfgStack.Children.Add(modeCombo);
+            var modeContainer = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
+            for (int i = 0; i < 3; i++)
+            {
+                int idx = i;
+                var optCard = new Border
+                {
+                    Background = ShadcnUi.Elevated,
+                    BorderBrush = ShadcnUi.Border,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(12, 10, 12, 10),
+                    Margin = new Thickness(0, 0, 0, i < 2 ? 8 : 0),
+                    Cursor = Cursors.Hand
+                };
+                var optGrid = new Grid();
+                optGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                optGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                var radioOuter = new Border
+                {
+                    Width = 16,
+                    Height = 16,
+                    CornerRadius = new CornerRadius(8),
+                    BorderBrush = ShadcnUi.BorderHover,
+                    BorderThickness = new Thickness(1.5),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 11, 0)
+                };
+                var radioDot = new Ellipse
+                {
+                    Width = 8,
+                    Height = 8,
+                    Fill = ShadcnUi.Accent,
+                    Visibility = Visibility.Collapsed
+                };
+                radioOuter.Child = radioDot;
+                _modeOptionDots[i] = radioDot;
+                Grid.SetColumn(radioOuter, 0);
+                optGrid.Children.Add(radioOuter);
+
+                var optText = new StackPanel();
+                optText.Children.Add(new TextBlock
+                {
+                    Text = modeTitles[i],
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ShadcnUi.TextPrimary
+                });
+                optText.Children.Add(new TextBlock
+                {
+                    Text = modeDescs[i],
+                    FontSize = 11,
+                    Foreground = ShadcnUi.TextSecondary,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+                Grid.SetColumn(optText, 1);
+                optGrid.Children.Add(optText);
+
+                optCard.Child = optGrid;
+                optCard.MouseLeftButtonUp += (s, e) =>
+                {
+                    if (_isUpdatingUi) return;
+                    _config.MonitorMode = (MultiMonitorMode)idx;
+                    UpdateMonitorControlsState();
+                    if (_onSettingsChanged != null) _onSettingsChanged();
+                };
+                _modeOptionCards[i] = optCard;
+                modeContainer.Children.Add(optCard);
+            }
+            modeStack.Children.Add(modeContainer);
+            modeCard.Child = modeStack;
+            leftCol.Children.Add(modeCard);
+
+            Grid.SetColumn(leftCol, 0);
+            cols.Children.Add(leftCol);
+
+            // RIGHT COLUMN: Per-Monitor Orientation (Max 3)
+            var rightCard = ShadcnUi.CreateCard(18, 12);
+            rightCard.VerticalAlignment = VerticalAlignment.Top;
+            var rightStack = new StackPanel();
+            rightStack.Children.Add(CreateCardHeading("Per-Monitor Orientation", "Set Landscape or Portrait rotation per display"));
 
             hintText = new TextBlock
             {
                 Text = "",
                 FontSize = 11.5,
-                Foreground = BrushFromHex("#93C5FD"),
+                Foreground = ShadcnUi.Accent,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 8, 0, 12)
+                Margin = new Thickness(0, 10, 0, 14)
             };
-            cfgStack.Children.Add(hintText);
+            rightStack.Children.Add(hintText);
 
             for (int i = 0; i < AppConfig.MaxMonitors; i++)
             {
                 int slotIdx = i;
-                var rowBorder = new Border
+                var slotCard = new Border
                 {
-                    Background = BrushFromHex("#111620"),
-                    BorderBrush = BrushFromHex("#222B3B"),
+                    Background = ShadcnUi.Bg,
+                    BorderBrush = ShadcnUi.Border,
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(10),
-                    Padding = new Thickness(12, 8, 12, 8),
-                    Margin = new Thickness(0, 0, 0, 8)
+                    Padding = new Thickness(12, 11, 12, 11),
+                    Margin = new Thickness(0, 0, 0, i < AppConfig.MaxMonitors - 1 ? 10 : 0)
                 };
-                var row = new Grid();
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(185) });
-
+                var sStack = new StackPanel();
                 var lbl = new TextBlock
                 {
                     Text = "Monitor " + (i + 1),
                     FontSize = 12,
-                    Foreground = BrushFromHex("#E2E8F0"),
-                    VerticalAlignment = VerticalAlignment.Center,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = ShadcnUi.TextPrimary,
                     TextTrimming = TextTrimming.CharacterEllipsis,
-                    Margin = new Thickness(0, 0, 10, 0)
+                    Margin = new Thickness(0, 0, 0, 8)
                 };
-                Grid.SetColumn(lbl, 0);
-                row.Children.Add(lbl);
                 _monitorLabels[i] = lbl;
+                sStack.Children.Add(lbl);
 
-                var cb = CreateComboBox(new[]
+                var cb = ShadcnUi.CreateSelect(new[]
                 {
-                    "Auto (Sesuai Layar)",
+                    "Auto (Match Display)",
                     "Landscape (0°)",
-                    "Portrait (90°)",
-                    "Portrait (-90°)"
-                });
-                cb.Height = 30;
-                cb.FontSize = 12;
+                    "Portrait (90° CW)",
+                    "Portrait (-90° CCW)"
+                }, 34);
                 cb.SelectionChanged += (s, e) =>
                 {
                     if (_isUpdatingUi) return;
@@ -974,15 +905,18 @@ namespace LiteWall
                     UpdateMonitorControlsState();
                     if (_onSettingsChanged != null) _onSettingsChanged();
                 };
-                Grid.SetColumn(cb, 1);
-                row.Children.Add(cb);
                 _monitorOrientCombos[i] = cb;
+                sStack.Children.Add(cb);
 
-                rowBorder.Child = row;
-                cfgStack.Children.Add(rowBorder);
+                slotCard.Child = sStack;
+                rightStack.Children.Add(slotCard);
             }
 
-            root.Children.Add(cfgCard);
+            rightCard.Child = rightStack;
+            Grid.SetColumn(rightCard, 2);
+            cols.Children.Add(rightCard);
+
+            root.Children.Add(cols);
             scroll.Content = root;
             return scroll;
         }
@@ -990,12 +924,12 @@ namespace LiteWall
         private ScrollViewer BuildSettingsPage(
             out ComboBox autoPauseCombo,
             out ComboBox stretchCombo,
-            out CheckBox muteCheck,
+            out CheckBox muteSwitch,
             out Slider volumeSlider,
             out TextBlock volumeLabel,
-            out CheckBox freeVramCheck,
-            out CheckBox batteryCheck,
-            out CheckBox startupCheck,
+            out CheckBox freeVramSwitch,
+            out CheckBox batterySwitch,
+            out CheckBox startupSwitch,
             out Button optimizeBtn)
         {
             var scroll = new ScrollViewer
@@ -1003,33 +937,43 @@ namespace LiteWall
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
             };
-            var root = new StackPanel { Margin = new Thickness(24, 20, 24, 24), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left };
+            var root = new StackPanel { Margin = new Thickness(24, 20, 24, 24) };
 
             root.Children.Add(new TextBlock
             {
-                Text = "Pengaturan",
-                FontSize = 20,
+                Text = "Settings",
+                FontSize = 21,
                 FontWeight = FontWeights.Bold,
-                Foreground = Brushes.White
+                Foreground = ShadcnUi.TextPrimary
             });
             root.Children.Add(new TextBlock
             {
-                Text = "Atur performa Auto-Pause, skala tampilan video, audio, dan startup Windows.",
-                FontSize = 12,
-                Foreground = BrushFromHex("#94A3B8"),
-                Margin = new Thickness(0, 4, 0, 16)
+                Text = "Tune Auto-Pause rules, video scaling, audio volume, and Windows startup behavior.",
+                FontSize = 12.5,
+                Foreground = ShadcnUi.TextSecondary,
+                Margin = new Thickness(0, 4, 0, 18)
             });
 
-            // Performance Card
-            var perfCard = CreateSectionCard("AUTO-PAUSE & PERFORMA");
-            var perfStack = (StackPanel)perfCard.Child;
+            // Full-width balanced 2-column bento grid
+            var cols = new Grid();
+            cols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            cols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+            cols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            perfStack.Children.Add(CreateLabel("Mode Auto-Pause:"));
-            autoPauseCombo = CreateComboBox(new[]
+            // LEFT COLUMN: Playback & Auto-Pause + Audio
+            var leftCol = new StackPanel();
+
+            var perfCard = ShadcnUi.CreateCard(18, 12);
+            perfCard.Margin = new Thickness(0, 0, 0, 16);
+            var perfStack = new StackPanel();
+            perfStack.Children.Add(CreateCardHeading("Playback & Auto-Pause", "Automatically save GPU & VRAM while gaming"));
+
+            perfStack.Children.Add(CreateFieldLabel("Auto-Pause Mode", 14));
+            autoPauseCombo = ShadcnUi.CreateSelect(new[]
             {
-                "Fullscreen & Game (Recommended)",
-                "Fullscreen + Window Maximized (Paling Hemat)",
-                "Matikan Auto-Pause"
+                "Fullscreen & Games (Recommended)",
+                "Fullscreen + Maximized Windows (Eco)",
+                "Disabled (Always Play)"
             });
             autoPauseCombo.SelectionChanged += (s, e) =>
             {
@@ -1039,12 +983,12 @@ namespace LiteWall
             };
             perfStack.Children.Add(autoPauseCombo);
 
-            perfStack.Children.Add(CreateLabel("Skala Video:", 12));
-            stretchCombo = CreateComboBox(new[]
+            perfStack.Children.Add(CreateFieldLabel("Video Scaling", 12));
+            stretchCombo = ShadcnUi.CreateSelect(new[]
             {
-                "Fill & Crop (Penuh tanpa garis hitam)",
-                "Fit (Utuh / Letterbox)",
-                "Stretch (Tarik penuh)"
+                "Fill & Crop (No Black Bars)",
+                "Fit Inside Screen (Letterbox)",
+                "Stretch to Fill"
             });
             stretchCombo.SelectionChanged += (s, e) =>
             {
@@ -1054,125 +998,388 @@ namespace LiteWall
             };
             perfStack.Children.Add(stretchCombo);
 
-            freeVramCheck = new CheckBox
-            {
-                Content = "Lepas VRAM saat Auto-Pause (0% GPU & Hemat VRAM saat Gaming)",
-                Foreground = BrushFromHex("#CBD5E1"),
-                Margin = new Thickness(0, 14, 0, 0)
-            };
-            freeVramCheck.Checked += OnCheckOptionsChanged;
-            freeVramCheck.Unchecked += OnCheckOptionsChanged;
-            perfStack.Children.Add(freeVramCheck);
+            perfStack.Children.Add(CreateDivider(14));
 
-            batteryCheck = new CheckBox
-            {
-                Content = "Auto-pause saat laptop memakai baterai",
-                Foreground = BrushFromHex("#CBD5E1"),
-                Margin = new Thickness(0, 8, 0, 0)
-            };
-            batteryCheck.Checked += OnCheckOptionsChanged;
-            batteryCheck.Unchecked += OnCheckOptionsChanged;
-            perfStack.Children.Add(batteryCheck);
+            freeVramSwitch = ShadcnUi.CreateSwitch();
+            freeVramSwitch.Checked += OnSwitchOptionsChanged;
+            freeVramSwitch.Unchecked += OnSwitchOptionsChanged;
+            perfStack.Children.Add(CreateSwitchRow(
+                "Free VRAM on Auto-Pause",
+                "Unload video memory when paused for 0% GPU usage.",
+                freeVramSwitch));
 
-            startupCheck = new CheckBox
-            {
-                Content = "Jalankan otomatis saat Windows startup (mode tray senyap)",
-                Foreground = BrushFromHex("#CBD5E1"),
-                Margin = new Thickness(0, 8, 0, 0)
-            };
-            startupCheck.Checked += OnCheckOptionsChanged;
-            startupCheck.Unchecked += OnCheckOptionsChanged;
-            perfStack.Children.Add(startupCheck);
+            batterySwitch = ShadcnUi.CreateSwitch();
+            batterySwitch.Checked += OnSwitchOptionsChanged;
+            batterySwitch.Unchecked += OnSwitchOptionsChanged;
+            perfStack.Children.Add(CreateSwitchRow(
+                "Pause on Battery Power",
+                "Automatically pause wallpaper when unplugged.",
+                batterySwitch, 12));
 
-            root.Children.Add(perfCard);
+            perfCard.Child = perfStack;
+            leftCol.Children.Add(perfCard);
 
             // Audio Card
-            var audioCard = CreateSectionCard("AUDIO WALLPAPER");
-            var audioStack = (StackPanel)audioCard.Child;
-            var audioGrid = new Grid();
-            audioGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            audioGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            audioGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var audioCard = ShadcnUi.CreateCard(18, 12);
+            var audioStack = new StackPanel();
+            audioStack.Children.Add(CreateCardHeading("Audio", "Control wallpaper sound output"));
 
-            muteCheck = new CheckBox
-            {
-                Content = "Mute Audio",
-                Foreground = BrushFromHex("#E2E8F0"),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 14, 0)
-            };
-            muteCheck.Checked += OnAudioChanged;
-            muteCheck.Unchecked += OnAudioChanged;
-            Grid.SetColumn(muteCheck, 0);
-            audioGrid.Children.Add(muteCheck);
+            muteSwitch = ShadcnUi.CreateSwitch();
+            muteSwitch.Checked += OnAudioChanged;
+            muteSwitch.Unchecked += OnAudioChanged;
+            audioStack.Children.Add(CreateSwitchRow(
+                "Mute Wallpaper Audio",
+                "Keep desktop silent by default.",
+                muteSwitch, 12));
 
-            volumeSlider = new Slider
-            {
-                Minimum = 0,
-                Maximum = 100,
-                TickFrequency = 5,
-                IsSnapToTickEnabled = true,
-                VerticalAlignment = VerticalAlignment.Center
-            };
+            var volGrid = new Grid { Margin = new Thickness(0, 14, 0, 0) };
+            volGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            volGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            volGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var volIcon = (FrameworkElement)LucideIcons.Create("volume-2", 15, ShadcnUi.TextSecondary);
+            volIcon.Margin = new Thickness(0, 0, 10, 0);
+            volGrid.Children.Add(volIcon);
+
+            volumeSlider = ShadcnUi.CreateSlider(0, 100);
             volumeSlider.ValueChanged += OnVolumeChanged;
             Grid.SetColumn(volumeSlider, 1);
-            audioGrid.Children.Add(volumeSlider);
+            volGrid.Children.Add(volumeSlider);
 
             volumeLabel = new TextBlock
             {
-                Text = "Mute",
-                Width = 40,
+                Text = "Muted",
+                Width = 44,
+                FontSize = 12,
+                FontWeight = FontWeights.Medium,
                 TextAlignment = TextAlignment.Right,
-                Foreground = BrushFromHex("#94A3B8"),
+                Foreground = ShadcnUi.TextSecondary,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(10, 0, 0, 0)
             };
             Grid.SetColumn(volumeLabel, 2);
-            audioGrid.Children.Add(volumeLabel);
+            volGrid.Children.Add(volumeLabel);
 
-            audioStack.Children.Add(audioGrid);
-            root.Children.Add(audioCard);
+            audioStack.Children.Add(volGrid);
+            audioCard.Child = audioStack;
+            leftCol.Children.Add(audioCard);
 
-            // Tools & System Card
-            var sysCard = CreateSectionCard("OPTIMASI & SISTEM");
-            var sysStack = (StackPanel)sysCard.Child;
-            var btnRow = new StackPanel { Orientation = Orientation.Horizontal };
+            Grid.SetColumn(leftCol, 0);
+            cols.Children.Add(leftCol);
 
-            optimizeBtn = CreatePillButton("⚡ Optimalkan Video Aktif (30fps)", "#065F46", "#D1FAE5", "#047857");
-            optimizeBtn.Height = 36;
-            optimizeBtn.Padding = new Thickness(16, 0, 16, 0);
-            optimizeBtn.Margin = new Thickness(0, 0, 10, 0);
-            optimizeBtn.Click += (s, e) => { if (_onOptimizeRequested != null) _onOptimizeRequested(_config.VideoPath); };
+            // RIGHT COLUMN: System & Startup + Optimization & Maintenance
+            var rightCol = new StackPanel();
 
-            var trayBtn = CreatePillButton("⤓ Tutup ke Tray (Hemat RAM)", "#1E293B", "#E2E8F0", "#334155");
-            trayBtn.Height = 36;
-            trayBtn.Padding = new Thickness(16, 0, 16, 0);
-            trayBtn.Margin = new Thickness(0, 0, 10, 0);
+            var sysCard = ShadcnUi.CreateCard(18, 12);
+            sysCard.Margin = new Thickness(0, 0, 0, 16);
+            var sysStack = new StackPanel();
+            sysStack.Children.Add(CreateCardHeading("System & Startup", "Background tray behavior and Windows autostart"));
+
+            startupSwitch = ShadcnUi.CreateSwitch();
+            startupSwitch.Checked += OnSwitchOptionsChanged;
+            startupSwitch.Unchecked += OnSwitchOptionsChanged;
+            sysStack.Children.Add(CreateSwitchRow(
+                "Launch on Windows Startup",
+                "Start silently in System Tray (~5 MB RAM).",
+                startupSwitch, 14));
+
+            sysStack.Children.Add(CreateDivider(14));
+
+            var trayBtn = ShadcnUi.CreateButton(
+                "Hide to System Tray", "minimize-2", ShadcnUi.Elevated, ShadcnUi.TextPrimary, ShadcnUi.MutedBg, ShadcnUi.Border, 36, 8, 15);
+            trayBtn.HorizontalContentAlignment = HorizontalAlignment.Center;
             trayBtn.Click += (s, e) => Close();
+            sysStack.Children.Add(trayBtn);
 
-            var uninstallBtn = CreatePillButton("Uninstall", "#3F1D2E", "#FDA4AF", "#5B213B");
-            uninstallBtn.Height = 36;
-            uninstallBtn.Padding = new Thickness(14, 0, 14, 0);
-            uninstallBtn.Margin = new Thickness(0, 0, 10, 0);
+            sysCard.Child = sysStack;
+            rightCol.Children.Add(sysCard);
+
+            // Tools & Danger Zone Card
+            var toolsCard = ShadcnUi.CreateCard(18, 12);
+            var toolsStack = new StackPanel();
+            toolsStack.Children.Add(CreateCardHeading("Optimization & Maintenance", "Reduce GPU load or manage LiteWall installation"));
+
+            optimizeBtn = ShadcnUi.CreateButton(
+                "Optimize Active Video (30fps)", "zap", ShadcnUi.AccentDark, ShadcnUi.TextPrimary, ShadcnUi.Accent, null, 36, 8, 15);
+            optimizeBtn.Margin = new Thickness(0, 14, 0, 8);
+            optimizeBtn.Click += (s, e) => { if (_onOptimizeRequested != null) _onOptimizeRequested(_config.VideoPath); };
+            toolsStack.Children.Add(optimizeBtn);
+
+            var logBtn = ShadcnUi.CreateButton(
+                "Open Diagnostics Folder", "folder-open", ShadcnUi.Elevated, ShadcnUi.TextSecondary, ShadcnUi.MutedBg, ShadcnUi.Border, 34, 8, 14);
+            logBtn.Margin = new Thickness(0, 0, 0, 12);
+            logBtn.Click += (s, e) => OpenAppDataFolder();
+            toolsStack.Children.Add(logBtn);
+
+            toolsStack.Children.Add(CreateDivider(2));
+
+            var dangerRow = new Grid { Margin = new Thickness(0, 12, 0, 0) };
+            dangerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            dangerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            dangerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var uninstallBtn = ShadcnUi.CreateButton(
+                "Uninstall", "trash-2", ShadcnUi.DestructiveSoft, ShadcnUi.DestructiveText, ShadcnUi.Hex("#3D1A1E"), ShadcnUi.Hex("#4B1D24"), 34, 8, 14);
             uninstallBtn.Click += (s, e) => { if (_onUninstallRequested != null) _onUninstallRequested(); };
+            Grid.SetColumn(uninstallBtn, 0);
+            dangerRow.Children.Add(uninstallBtn);
 
-            var exitBtn = CreatePillButton("Keluar", "#7F1D1D", "#FECACA", "#991B1B");
-            exitBtn.Height = 36;
-            exitBtn.Padding = new Thickness(14, 0, 14, 0);
-            exitBtn.Click += (s, e) => { if (_onExitRequested != null) _onExitRequested(); };
+            var quitBtn = ShadcnUi.CreateButton(
+                "Quit LiteWall", "power", ShadcnUi.Elevated, ShadcnUi.TextPrimary, ShadcnUi.MutedBg, ShadcnUi.Border, 34, 8, 14);
+            quitBtn.Click += (s, e) => { if (_onExitRequested != null) _onExitRequested(); };
+            Grid.SetColumn(quitBtn, 2);
+            dangerRow.Children.Add(quitBtn);
 
-            btnRow.Children.Add(optimizeBtn);
-            btnRow.Children.Add(trayBtn);
-            btnRow.Children.Add(uninstallBtn);
-            btnRow.Children.Add(exitBtn);
-            sysStack.Children.Add(btnRow);
-            root.Children.Add(sysCard);
+            toolsStack.Children.Add(dangerRow);
+            toolsCard.Child = toolsStack;
+            rightCol.Children.Add(toolsCard);
 
+            Grid.SetColumn(rightCol, 2);
+            cols.Children.Add(rightCol);
+
+            root.Children.Add(cols);
             scroll.Content = root;
             return scroll;
         }
 
-        // ==================== NAVIGATION & GALLERY ====================
+        private Border BuildInspectorPanel(
+            out Border imageSurface,
+            out UIElement placeholderIcon,
+            out TextBlock titleText,
+            out TextBlock subtitleText,
+            out Button setBtn,
+            out Button delBtn,
+            out Button favBtn,
+            out Button optBtn,
+            out TextBlock descText,
+            out StackPanel tagsPanel,
+            out TextBlock metaStatus,
+            out TextBlock metaSize,
+            out TextBlock metaFormat,
+            out TextBlock metaDate,
+            out StackPanel quickOptionsBody,
+            out ContentControl quickOptionsIconHost,
+            out CheckBox quickMuteSwitch,
+            out Slider quickVolSlider,
+            out TextBlock quickVolLabel)
+        {
+            var panel = new Border
+            {
+                Width = 312,
+                Background = ShadcnUi.Sidebar,
+                BorderBrush = ShadcnUi.Border,
+                BorderThickness = new Thickness(1, 0, 0, 0),
+                Padding = new Thickness(16, 16, 16, 16)
+            };
+            var scroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            var stack = new StackPanel();
+
+            // Rounded Preview Card
+            var previewBorder = new Border
+            {
+                Height = 196,
+                CornerRadius = new CornerRadius(12),
+                Background = ShadcnUi.Card,
+                BorderBrush = ShadcnUi.Border,
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 0, 14)
+            };
+            var pGrid = new Grid();
+            placeholderIcon = LucideIcons.Create("film", 32, ShadcnUi.TextMuted);
+            pGrid.Children.Add(placeholderIcon);
+
+            imageSurface = new Border
+            {
+                CornerRadius = new CornerRadius(11),
+                Background = Brushes.Transparent
+            };
+            pGrid.Children.Add(imageSurface);
+
+            var openFolderBtn = ShadcnUi.CreateIconOnlyButton(
+                "folder-open", ShadcnUi.Hex("#D909090B"), ShadcnUi.TextPrimary, ShadcnUi.Elevated, ShadcnUi.Border, 32, 16, 14);
+            openFolderBtn.HorizontalAlignment = HorizontalAlignment.Right;
+            openFolderBtn.VerticalAlignment = VerticalAlignment.Bottom;
+            openFolderBtn.Margin = new Thickness(0, 0, 10, 10);
+            openFolderBtn.ToolTip = "Reveal in File Explorer";
+            openFolderBtn.Click += (s, e) => OpenSelectedInExplorer();
+            pGrid.Children.Add(openFolderBtn);
+
+            previewBorder.Child = pGrid;
+            stack.Children.Add(previewBorder);
+
+            titleText = new TextBlock
+            {
+                Text = "Select a Wallpaper",
+                FontSize = 16.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = ShadcnUi.TextPrimary,
+                TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            stack.Children.Add(titleText);
+
+            subtitleText = new TextBlock
+            {
+                Text = "No video selected",
+                FontSize = 11.5,
+                Foreground = ShadcnUi.TextSecondary,
+                TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 3, 0, 14)
+            };
+            stack.Children.Add(subtitleText);
+
+            // Action row: [ Set Wallpaper ] [ Delete ] [ Favorite ] [ Optimize ]
+            var actionRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            setBtn = ShadcnUi.CreateButton("Set Wallpaper", "image", ShadcnUi.AccentDark, ShadcnUi.TextPrimary, ShadcnUi.Accent, null, 36, 9, 15);
+            setBtn.Margin = new Thickness(0, 0, 6, 0);
+            setBtn.Click += (s, e) => ApplySelectedWallpaper();
+            Grid.SetColumn(setBtn, 0);
+            actionRow.Children.Add(setBtn);
+
+            delBtn = ShadcnUi.CreateIconOnlyButton("trash-2", ShadcnUi.DestructiveSoft, ShadcnUi.DestructiveText, ShadcnUi.Hex("#3D1A1E"), ShadcnUi.Hex("#4B1D24"), 36, 9, 15);
+            delBtn.Margin = new Thickness(0, 0, 6, 0);
+            delBtn.ToolTip = "Remove from Library (keeps file on disk)";
+            delBtn.Click += (s, e) => RemoveSelectedFromLibrary();
+            Grid.SetColumn(delBtn, 1);
+            actionRow.Children.Add(delBtn);
+
+            favBtn = ShadcnUi.CreateIconOnlyButton("star", ShadcnUi.Elevated, ShadcnUi.TextPrimary, ShadcnUi.MutedBg, ShadcnUi.Border, 36, 9, 15);
+            favBtn.Margin = new Thickness(0, 0, 6, 0);
+            favBtn.ToolTip = "Toggle Favorite";
+            favBtn.Click += (s, e) => ToggleSelectedFavorite();
+            Grid.SetColumn(favBtn, 2);
+            actionRow.Children.Add(favBtn);
+
+            optBtn = ShadcnUi.CreateIconOnlyButton("zap", ShadcnUi.Elevated, ShadcnUi.Accent, ShadcnUi.AccentSoft, ShadcnUi.Border, 36, 9, 15);
+            optBtn.ToolTip = "Optimize to screen resolution 30fps (FFmpeg)";
+            optBtn.Click += (s, e) => OptimizeSelectedVideo();
+            Grid.SetColumn(optBtn, 3);
+            actionRow.Children.Add(optBtn);
+
+            stack.Children.Add(actionRow);
+
+            descText = new TextBlock
+            {
+                Text = "Click Set Wallpaper to apply this video to your desktop.",
+                FontSize = 11,
+                Foreground = ShadcnUi.TextMuted,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(2, 0, 2, 14)
+            };
+            stack.Children.Add(descText);
+
+            // Metadata Card (shadcn)
+            var metaCard = ShadcnUi.CreateCard(12, 10);
+            metaCard.Margin = new Thickness(0, 0, 0, 12);
+            var mStack = new StackPanel();
+
+            tagsPanel = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+            mStack.Children.Add(tagsPanel);
+            mStack.Children.Add(CreateDivider(0));
+
+            var metaGrid = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+            metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            metaGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            metaGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            metaGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            metaStatus = CreateMetaCell(metaGrid, 0, 0, "sparkles", "Ready");
+            metaSize = CreateMetaCell(metaGrid, 0, 1, "hard-drive", "—");
+            metaFormat = CreateMetaCell(metaGrid, 1, 0, "film", "Video");
+            metaDate = CreateMetaCell(metaGrid, 1, 1, "calendar", "—");
+
+            mStack.Children.Add(metaGrid);
+            metaCard.Child = mStack;
+            stack.Children.Add(metaCard);
+
+            // Quick Options Accordion
+            var optCard = ShadcnUi.CreateCard(12, 10);
+            var optRoot = new StackPanel();
+            var optHeader = new Grid { Cursor = Cursors.Hand };
+            optHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            optHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var optTitleRow = new StackPanel { Orientation = Orientation.Horizontal };
+            var slIcon = (FrameworkElement)LucideIcons.Create("sliders", 14, ShadcnUi.TextSecondary);
+            slIcon.Margin = new Thickness(0, 0, 8, 0);
+            optTitleRow.Children.Add(slIcon);
+            optTitleRow.Children.Add(new TextBlock
+            {
+                Text = "Quick Options",
+                FontSize = 12.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = ShadcnUi.TextPrimary,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            optHeader.Children.Add(optTitleRow);
+
+            var chevHost = new ContentControl { Content = LucideIcons.Create("chevron-down", 15, ShadcnUi.TextSecondary) };
+            Grid.SetColumn(chevHost, 1);
+            optHeader.Children.Add(chevHost);
+            quickOptionsIconHost = chevHost;
+
+            var qBody = new StackPanel { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 12, 0, 0) };
+            quickOptionsBody = qBody;
+
+            optHeader.MouseLeftButtonUp += (s, e) =>
+            {
+                _optionsExpanded = !_optionsExpanded;
+                qBody.Visibility = _optionsExpanded ? Visibility.Visible : Visibility.Collapsed;
+                chevHost.Content = LucideIcons.Create(_optionsExpanded ? "chevron-up" : "chevron-down", 15, ShadcnUi.TextSecondary);
+            };
+            optRoot.Children.Add(optHeader);
+
+            quickMuteSwitch = ShadcnUi.CreateSwitch();
+            quickMuteSwitch.Checked += OnQuickAudioChanged;
+            quickMuteSwitch.Unchecked += OnQuickAudioChanged;
+            qBody.Children.Add(CreateSwitchRow("Mute Audio", null, quickMuteSwitch));
+
+            var qVolGrid = new Grid { Margin = new Thickness(0, 10, 0, 10) };
+            qVolGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            qVolGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            quickVolSlider = ShadcnUi.CreateSlider(0, 100);
+            quickVolSlider.ValueChanged += OnQuickVolumeChanged;
+            quickVolLabel = new TextBlock
+            {
+                Text = "Muted",
+                Width = 42,
+                FontSize = 11,
+                TextAlignment = TextAlignment.Right,
+                Foreground = ShadcnUi.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0)
+            };
+            Grid.SetColumn(quickVolLabel, 1);
+            qVolGrid.Children.Add(quickVolSlider);
+            qVolGrid.Children.Add(quickVolLabel);
+            qBody.Children.Add(qVolGrid);
+
+            var monJumpBtn = ShadcnUi.CreateButton(
+                "Configure Multi-Monitor", "monitor", ShadcnUi.Elevated, ShadcnUi.TextPrimary, ShadcnUi.MutedBg, ShadcnUi.Border, 32, 7, 14);
+            monJumpBtn.Click += (s, e) => SwitchPage(NavPage.Monitors);
+            qBody.Children.Add(monJumpBtn);
+
+            optRoot.Children.Add(qBody);
+            optCard.Child = optRoot;
+            stack.Children.Add(optCard);
+
+            scroll.Content = stack;
+            panel.Child = scroll;
+            return panel;
+        }
+
+        // ==================== NAVIGATION & RENDERING ====================
 
         private void SwitchPage(NavPage page)
         {
@@ -1181,20 +1388,25 @@ namespace LiteWall
 
             _galleryPage.Visibility = isGallery ? Visibility.Visible : Visibility.Collapsed;
             _inspectorPanel.Visibility = isGallery ? Visibility.Visible : Visibility.Collapsed;
+            _discoverPage.Visibility = (page == NavPage.Discover) ? Visibility.Visible : Visibility.Collapsed;
             _monitorsPage.Visibility = (page == NavPage.Monitors) ? Visibility.Visible : Visibility.Collapsed;
             _settingsPage.Visibility = (page == NavPage.Settings) ? Visibility.Visible : Visibility.Collapsed;
 
-            SetNavButtonActive(_navFavoritesBtn, page == NavPage.Favorites);
-            SetNavButtonActive(_navLibraryBtn, page == NavPage.Library);
-            SetNavButtonActive(_navAddBtn, false);
-            SetNavButtonActive(_navMonitorsBtn, page == NavPage.Monitors);
-            SetNavButtonActive(_navSettingsBtn, page == NavPage.Settings);
+            SetSidebarNavActive(_navLibraryBtn, page == NavPage.Library);
+            SetSidebarNavActive(_navFavoritesBtn, page == NavPage.Favorites);
+            SetSidebarNavActive(_navDiscoverBtn, page == NavPage.Discover);
+            SetSidebarNavActive(_navMonitorsBtn, page == NavPage.Monitors);
+            SetSidebarNavActive(_navSettingsBtn, page == NavPage.Settings);
 
             if (isGallery)
             {
                 _galleryTitleText.Text = page == NavPage.Favorites ? "Favorites" : "Library";
                 RebuildGalleryCards();
                 UpdateInspector();
+            }
+            else if (page == NavPage.Discover)
+            {
+                RebuildDiscoverCards();
             }
             else if (page == NavPage.Monitors)
             {
@@ -1205,12 +1417,11 @@ namespace LiteWall
         private void RebuildGalleryCards()
         {
             _cardGrid.Children.Clear();
+            _libCountBadgeText.Text = _library.Count.ToString();
 
             IEnumerable<LibraryItem> items = _library;
             if (_currentPage == NavPage.Favorites)
-            {
                 items = items.Where(i => i.IsFavorite);
-            }
             if (!string.IsNullOrEmpty(_searchQuery))
             {
                 items = items.Where(i =>
@@ -1219,7 +1430,7 @@ namespace LiteWall
             }
 
             var list = items.ToList();
-            _galleryCountText.Text = list.Count + " video";
+            _galleryCountText.Text = list.Count == 1 ? "1 video" : (list.Count + " videos");
             _emptyStateCard.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
             if (list.Count > 0 && (_selectedItem == null || !list.Contains(_selectedItem)))
@@ -1227,52 +1438,36 @@ namespace LiteWall
                 _selectedItem = list.FirstOrDefault(i => IsCurrentlyActive(i.FilePath)) ?? list[0];
             }
 
-            for (int idx = 0; idx < list.Count; idx++)
+            foreach (var item in list)
             {
-                var item = list[idx];
-                _cardGrid.Children.Add(CreateWallpaperCard(item, idx));
+                _cardGrid.Children.Add(CreateWallpaperCard(item));
             }
         }
 
-        private UIElement CreateWallpaperCard(LibraryItem item, int colorSeed)
+        private UIElement CreateWallpaperCard(LibraryItem item)
         {
             bool isSelected = _selectedItem != null &&
                               string.Equals(_selectedItem.FilePath, item.FilePath, StringComparison.OrdinalIgnoreCase);
             bool isActive = IsCurrentlyActive(item.FilePath);
 
-            string footerHex = CardFooterTints[Math.Abs((item.FilePath ?? "").GetHashCode() + colorSeed) % CardFooterTints.Length];
-
             var card = new Border
             {
-                Width = 176,
-                Height = 208,
+                Width = 186,
+                Height = 206,
                 CornerRadius = new CornerRadius(12),
-                Background = BrushFromHex(footerHex),
-                BorderBrush = BrushFromHex(isSelected ? "#7EB8F7" : "#222B3A"),
+                Background = ShadcnUi.Card,
+                BorderBrush = isSelected ? ShadcnUi.Accent : ShadcnUi.Border,
                 BorderThickness = new Thickness(isSelected ? 2 : 1),
                 Margin = new Thickness(0, 0, 12, 12),
-                ClipToBounds = true,
                 Cursor = Cursors.Hand
             };
 
-            var cardGrid = new Grid();
-            cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(152) });
-            cardGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(148) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            // Thumbnail area
-            var thumbHost = new Grid
-            {
-                Background = BrushFromHex("#111621"),
-                ClipToBounds = true
-            };
-            var placeholder = new TextBlock
-            {
-                Text = "🎞",
-                FontSize = 26,
-                Foreground = BrushFromHex("#334155"),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
+            var thumbHost = new Grid { Background = ShadcnUi.Elevated };
+            var placeholder = (FrameworkElement)LucideIcons.Create("film", 24, ShadcnUi.TextMuted);
             thumbHost.Children.Add(placeholder);
 
             var imgSurface = new Border
@@ -1285,104 +1480,66 @@ namespace LiteWall
 
             if (isActive)
             {
-                var activeBadge = new Border
-                {
-                    Background = BrushFromHex("#CC059669"),
-                    CornerRadius = new CornerRadius(7),
-                    Padding = new Thickness(7, 2, 7, 2),
-                    HorizontalAlignment = HorizontalAlignment.Left,
-                    VerticalAlignment = VerticalAlignment.Top,
-                    Margin = new Thickness(8, 8, 0, 0),
-                    Child = new TextBlock
-                    {
-                        Text = "● AKTIF",
-                        FontSize = 9.5,
-                        FontWeight = FontWeights.Bold,
-                        Foreground = Brushes.White
-                    }
-                };
-                thumbHost.Children.Add(activeBadge);
+                var badge = ShadcnUi.CreateBadge("ACTIVE", ShadcnUi.Hex("#D916A34A"), ShadcnUi.TextPrimary);
+                badge.HorizontalAlignment = HorizontalAlignment.Left;
+                badge.VerticalAlignment = VerticalAlignment.Top;
+                badge.Margin = new Thickness(8, 8, 0, 0);
+                thumbHost.Children.Add(badge);
             }
 
             if (item.IsFavorite)
             {
-                var favBadge = new Border
+                var favChip = new Border
                 {
-                    Background = BrushFromHex("#B00F172A"),
-                    CornerRadius = new CornerRadius(10),
-                    Width = 22,
-                    Height = 22,
+                    Width = 24,
+                    Height = 24,
+                    CornerRadius = new CornerRadius(12),
+                    Background = ShadcnUi.Hex("#CC09090B"),
                     HorizontalAlignment = HorizontalAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Top,
                     Margin = new Thickness(0, 7, 7, 0),
-                    Child = new TextBlock
-                    {
-                        Text = "★",
-                        FontSize = 11,
-                        Foreground = BrushFromHex("#FBBF24"),
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center
-                    }
+                    Child = LucideIcons.Create("star", 12, ShadcnUi.Warning, true)
                 };
-                thumbHost.Children.Add(favBadge);
+                thumbHost.Children.Add(favChip);
             }
 
             Grid.SetRow(thumbHost, 0);
-            cardGrid.Children.Add(thumbHost);
+            grid.Children.Add(thumbHost);
 
-            // Footer title area (like screenshot)
-            var footerGrid = new Grid
-            {
-                Margin = new Thickness(10, 6, 10, 6)
-            };
-            footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var footer = new Grid { Margin = new Thickness(10, 6, 10, 6) };
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var titleTb = new TextBlock
+            var title = new TextBlock
             {
                 Text = item.DisplayTitle,
-                FontSize = 11.5,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = BrushFromHex("#E2E8F0"),
+                FontSize = 12,
+                FontWeight = FontWeights.Medium,
+                Foreground = ShadcnUi.TextPrimary,
                 TextWrapping = TextWrapping.Wrap,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxHeight = 34,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 6, 0)
             };
-            Grid.SetColumn(titleTb, 0);
-            footerGrid.Children.Add(titleTb);
+            Grid.SetColumn(title, 0);
+            footer.Children.Add(title);
 
-            var typeIcon = new TextBlock
-            {
-                Text = "🎞",
-                FontSize = 11.5,
-                Foreground = BrushFromHex("#94A3B8"),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(typeIcon, 1);
-            footerGrid.Children.Add(typeIcon);
+            var fIcon = LucideIcons.Create("film", 13, ShadcnUi.TextMuted);
+            Grid.SetColumn((UIElement)fIcon, 1);
+            footer.Children.Add(fIcon);
 
-            Grid.SetRow(footerGrid, 1);
-            cardGrid.Children.Add(footerGrid);
+            Grid.SetRow(footer, 1);
+            grid.Children.Add(footer);
 
-            card.Child = cardGrid;
-
-            card.MouseEnter += (s, e) =>
-            {
-                if (!isSelected) card.BorderBrush = BrushFromHex("#475569");
-            };
-            card.MouseLeave += (s, e) =>
-            {
-                if (!isSelected) card.BorderBrush = BrushFromHex("#222B3A");
-            };
+            card.Child = grid;
+            card.MouseEnter += (s, e) => { if (!isSelected) card.BorderBrush = ShadcnUi.BorderHover; };
+            card.MouseLeave += (s, e) => { if (!isSelected) card.BorderBrush = ShadcnUi.Border; };
             card.MouseLeftButtonDown += (s, e) =>
             {
                 _selectedItem = item;
                 if (e.ClickCount >= 2)
-                {
                     ApplySelectedWallpaper();
-                }
                 else
                 {
                     RebuildGalleryCards();
@@ -1393,15 +1550,315 @@ namespace LiteWall
             return card;
         }
 
+        private void RebuildDiscoverCards()
+        {
+            _sitesGrid.Children.Clear();
+            var allSites = SiteManager.GetBuiltInSites();
+            allSites.AddRange(_customSites);
+
+            _sitesCountText.Text = allSites.Count + " websites";
+
+            foreach (var site in allSites)
+            {
+                _sitesGrid.Children.Add(CreateSiteCard(site));
+            }
+
+            // Final "+ Add Custom URL" card
+            var addCard = new Border
+            {
+                Width = 264,
+                Height = 236,
+                CornerRadius = new CornerRadius(12),
+                Background = ShadcnUi.Card,
+                BorderBrush = ShadcnUi.BorderHover,
+                BorderThickness = new Thickness(1.5),
+                Margin = new Thickness(0, 0, 14, 14),
+                Cursor = Cursors.Hand
+            };
+            var addStack = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(18)
+            };
+            addStack.Children.Add(new Border
+            {
+                Width = 44,
+                Height = 44,
+                CornerRadius = new CornerRadius(22),
+                Background = ShadcnUi.AccentSoft,
+                BorderBrush = ShadcnUi.AccentBorder,
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 0, 12),
+                Child = LucideIcons.Create("plus", 20, ShadcnUi.Accent)
+            });
+            addStack.Children.Add(new TextBlock
+            {
+                Text = "Add Custom Website",
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ShadcnUi.TextPrimary,
+                HorizontalAlignment = HorizontalAlignment.Center
+            });
+            addStack.Children.Add(new TextBlock
+            {
+                Text = "Save your own favorite 4K wallpaper site for quick access.",
+                FontSize = 11.5,
+                Foreground = ShadcnUi.TextSecondary,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 0)
+            });
+            addCard.Child = addStack;
+            addCard.MouseEnter += (s, e) => addCard.BorderBrush = ShadcnUi.Accent;
+            addCard.MouseLeave += (s, e) => addCard.BorderBrush = ShadcnUi.BorderHover;
+            addCard.MouseLeftButtonUp += (s, e) => PromptAddCustomSite();
+            _sitesGrid.Children.Add(addCard);
+        }
+
+        private UIElement CreateSiteCard(WallpaperSiteItem site)
+        {
+            var card = new Border
+            {
+                Width = 264,
+                Height = 236,
+                CornerRadius = new CornerRadius(12),
+                Background = ShadcnUi.Card,
+                BorderBrush = ShadcnUi.Border,
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 14, 14),
+                Cursor = Cursors.Hand
+            };
+
+            var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(148) });
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            // Screenshot preview area
+            var thumbHost = new Grid { Background = ShadcnUi.Elevated };
+            var imgSurface = new Border
+            {
+                CornerRadius = new CornerRadius(11, 11, 0, 0),
+                Background = site.IsCustom
+                    ? new LinearGradientBrush(
+                        (Color)ColorConverter.ConvertFromString("#1D1633"),
+                        (Color)ColorConverter.ConvertFromString("#121216"),
+                        45)
+                    : (Brush)ShadcnUi.Elevated
+            };
+
+            var bmp = !string.IsNullOrEmpty(site.EmbeddedImageName)
+                ? ShadcnUi.LoadEmbeddedImage(site.EmbeddedImageName)
+                : null;
+            if (bmp != null)
+            {
+                var brush = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill };
+                RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.HighQuality);
+                imgSurface.Background = brush;
+            }
+            else
+            {
+                var customPlaceholder = new StackPanel
+                {
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                };
+                customPlaceholder.Children.Add(LucideIcons.Create("globe", 28, ShadcnUi.Accent));
+                customPlaceholder.Children.Add(new TextBlock
+                {
+                    Text = SiteManager.GetHostLabel(site.Url),
+                    FontSize = 11.5,
+                    Foreground = ShadcnUi.TextSecondary,
+                    Margin = new Thickness(0, 6, 0, 0),
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+                imgSurface.Child = customPlaceholder;
+            }
+            thumbHost.Children.Add(imgSurface);
+
+            // Top-left tag badge
+            var tagBadge = ShadcnUi.CreateBadge(
+                site.Tag ?? "4K",
+                ShadcnUi.Hex("#D909090B"),
+                ShadcnUi.TextPrimary,
+                ShadcnUi.Border);
+            tagBadge.HorizontalAlignment = HorizontalAlignment.Left;
+            tagBadge.VerticalAlignment = VerticalAlignment.Top;
+            tagBadge.Margin = new Thickness(10, 10, 0, 0);
+            thumbHost.Children.Add(tagBadge);
+
+            // Top-right remove button for custom sites
+            if (site.IsCustom)
+            {
+                var rmBtn = ShadcnUi.CreateIconOnlyButton(
+                    "trash-2", ShadcnUi.Hex("#D92A1315"), ShadcnUi.DestructiveText, ShadcnUi.Hex("#FF3D1A1E"), ShadcnUi.Hex("#4B1D24"), 26, 13, 12);
+                rmBtn.HorizontalAlignment = HorizontalAlignment.Right;
+                rmBtn.VerticalAlignment = VerticalAlignment.Top;
+                rmBtn.Margin = new Thickness(0, 8, 8, 0);
+                rmBtn.ToolTip = "Remove custom website";
+                rmBtn.Click += (s, e) =>
+                {
+                    e.Handled = true;
+                    _customSites.Remove(site);
+                    SiteManager.SaveCustomSites(_customSites);
+                    RebuildDiscoverCards();
+                };
+                thumbHost.Children.Add(rmBtn);
+            }
+
+            Grid.SetRow(thumbHost, 0);
+            grid.Children.Add(thumbHost);
+
+            // Footer details
+            var footer = new StackPanel { Margin = new Thickness(12, 10, 12, 10) };
+            var titleRow = new Grid();
+            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            titleRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = site.Name,
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ShadcnUi.TextPrimary,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            var extIcon = LucideIcons.Create("external-link", 13, ShadcnUi.Accent);
+            Grid.SetColumn((UIElement)extIcon, 1);
+            titleRow.Children.Add(extIcon);
+            footer.Children.Add(titleRow);
+
+            footer.Children.Add(new TextBlock
+            {
+                Text = SiteManager.GetHostLabel(site.Url),
+                FontSize = 11,
+                Foreground = ShadcnUi.Accent,
+                Margin = new Thickness(0, 1, 0, 4)
+            });
+
+            footer.Children.Add(new TextBlock
+            {
+                Text = site.Description,
+                FontSize = 11,
+                Foreground = ShadcnUi.TextSecondary,
+                TextWrapping = TextWrapping.Wrap,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxHeight = 32
+            });
+
+            Grid.SetRow(footer, 1);
+            grid.Children.Add(footer);
+
+            card.Child = grid;
+            card.MouseEnter += (s, e) => card.BorderBrush = ShadcnUi.Accent;
+            card.MouseLeave += (s, e) => card.BorderBrush = ShadcnUi.Border;
+            card.MouseLeftButtonUp += (s, e) => OpenUrl(site.Url);
+
+            return card;
+        }
+
+        private void PromptAddCustomSite()
+        {
+            var dlg = new Window
+            {
+                Title = "Add Custom Wallpaper Website",
+                Width = 420,
+                Height = 250,
+                WindowStyle = WindowStyle.None,
+                ResizeMode = ResizeMode.NoResize,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = this,
+                Background = ShadcnUi.Card,
+                Foreground = ShadcnUi.TextPrimary,
+                FontFamily = FontFamily
+            };
+
+            var bd = new Border
+            {
+                Background = ShadcnUi.Card,
+                BorderBrush = ShadcnUi.BorderHover,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(20)
+            };
+            var st = new StackPanel();
+            st.Children.Add(new TextBlock
+            {
+                Text = "Add Custom Website",
+                FontSize = 16,
+                FontWeight = FontWeights.Bold,
+                Foreground = ShadcnUi.TextPrimary
+            });
+            st.Children.Add(new TextBlock
+            {
+                Text = "Add your favorite 4K wallpaper website to Discover.",
+                FontSize = 11.5,
+                Foreground = ShadcnUi.TextSecondary,
+                Margin = new Thickness(0, 3, 0, 14)
+            });
+
+            st.Children.Add(CreateFieldLabel("Website Name (optional)", 0));
+            var nameBox = CreateDarkTextBox("e.g. MyLiveWalls");
+            st.Children.Add(nameBox);
+
+            st.Children.Add(CreateFieldLabel("Website URL", 10));
+            var urlBox = CreateDarkTextBox("https://example.com");
+            st.Children.Add(urlBox);
+
+            var btnRow = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 18, 0, 0)
+            };
+            var cancelBtn = ShadcnUi.CreateButton("Cancel", null, ShadcnUi.Elevated, ShadcnUi.TextSecondary, ShadcnUi.MutedBg, ShadcnUi.Border, 34, 8);
+            cancelBtn.Margin = new Thickness(0, 0, 8, 0);
+            cancelBtn.Click += (s, e) => dlg.DialogResult = false;
+
+            var saveBtn = ShadcnUi.CreateButton("Add Website", "plus", ShadcnUi.AccentDark, ShadcnUi.TextPrimary, ShadcnUi.Accent, null, 34, 8, 14);
+            saveBtn.Click += (s, e) =>
+            {
+                string norm = SiteManager.NormalizeUrl(urlBox.Text);
+                if (string.IsNullOrEmpty(norm))
+                {
+                    MessageBox.Show(dlg, "Please enter a valid http/https website URL.", "Invalid URL",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                string label = string.IsNullOrWhiteSpace(nameBox.Text) ? SiteManager.GetHostLabel(norm) : nameBox.Text.Trim();
+                _customSites.Add(new WallpaperSiteItem
+                {
+                    Name = label,
+                    Url = norm,
+                    Description = "Custom wallpaper website added by you.",
+                    Tag = "Custom",
+                    IsCustom = true
+                });
+                SiteManager.SaveCustomSites(_customSites);
+                dlg.DialogResult = true;
+            };
+            btnRow.Children.Add(cancelBtn);
+            btnRow.Children.Add(saveBtn);
+            st.Children.Add(btnRow);
+
+            bd.Child = st;
+            dlg.Content = bd;
+
+            if (dlg.ShowDialog() == true)
+            {
+                RebuildDiscoverCards();
+            }
+        }
+
         private void UpdateInspector()
         {
             if (_selectedItem == null || !File.Exists(_selectedItem.FilePath))
             {
                 _inspectorImageSurface.Background = Brushes.Transparent;
                 _inspectorPlaceholderIcon.Visibility = Visibility.Visible;
-                _inspectorTitle.Text = "Belum Ada Pilihan";
-                _inspectorSubtitle.Text = "Tambahkan video ke Library";
-                _inspectorDesc.Text = "Tarik & lepas file video ke jendela LiteWall atau klik tombol Tambah Video.";
+                _inspectorTitle.Text = "No Selection";
+                _inspectorSubtitle.Text = "Add videos to your Library";
+                _inspectorDesc.Text = "Drag & drop video files or browse Discover 4K to download new live wallpapers.";
                 _inspectorTagsPanel.Children.Clear();
                 _metaStatusText.Text = "—";
                 _metaSizeText.Text = "—";
@@ -1439,39 +1896,44 @@ namespace LiteWall
             _inspectorSubtitle.Text = folderName + (string.IsNullOrEmpty(ext) ? "" : (" • " + ext));
             _inspectorDesc.Text = System.IO.Path.GetFileName(_selectedItem.FilePath);
 
-            // Set button style (Active vs Ready)
-            if (isActive)
-            {
-                _setWallpaperLabel.Text = "✓  Aktif";
-                _setWallpaperBtn.Background = BrushFromHex("#86EFAC");
-            }
-            else
-            {
-                _setWallpaperLabel.Text = "🖼  Set";
-                _setWallpaperBtn.Background = BrushFromHex("#93C5FD");
-            }
+            // Set button appearance
+            SetButtonContent(_setWallpaperBtn, isActive ? "Active" : "Set Wallpaper", isActive ? "check" : "image", ShadcnUi.TextPrimary);
+            _setWallpaperBtn.Background = isActive ? ShadcnUi.Hex("#16A34A") : ShadcnUi.AccentDark;
 
-            // Favorite star button
-            _favBtnIcon.Text = _selectedItem.IsFavorite ? "★" : "☆";
-            _favBtn.Background = BrushFromHex(_selectedItem.IsFavorite ? "#FDE68A" : "#93C5FD");
+            // Favorite button appearance
+            _favBtn.Content = LucideIcons.Create("star", 15, _selectedItem.IsFavorite ? ShadcnUi.Warning : ShadcnUi.TextPrimary, _selectedItem.IsFavorite);
+            _favBtn.Background = _selectedItem.IsFavorite ? ShadcnUi.Hex("#2B2312") : ShadcnUi.Elevated;
 
             // Tags
             _inspectorTagsPanel.Children.Clear();
-            if (!string.IsNullOrEmpty(ext)) _inspectorTagsPanel.Children.Add(CreateTagChip("🎞 " + ext));
-            _inspectorTagsPanel.Children.Add(CreateTagChip(isActive ? "● Sedang Diputar" : "⚡ Siap Diputar"));
-            if (_selectedItem.IsFavorite) _inspectorTagsPanel.Children.Add(CreateTagChip("★ Favorit"));
+            if (!string.IsNullOrEmpty(ext))
+            {
+                var t1 = ShadcnUi.CreateBadge(ext, ShadcnUi.Elevated, ShadcnUi.TextPrimary, ShadcnUi.Border);
+                t1.Margin = new Thickness(0, 0, 6, 0);
+                _inspectorTagsPanel.Children.Add(t1);
+            }
+            var t2 = ShadcnUi.CreateBadge(
+                isActive ? "Playing" : "Ready",
+                isActive ? ShadcnUi.SuccessSoft : ShadcnUi.AccentSoft,
+                isActive ? ShadcnUi.Success : ShadcnUi.Accent,
+                isActive ? ShadcnUi.Hex("#1E462C") : ShadcnUi.AccentBorder);
+            t2.Margin = new Thickness(0, 0, 6, 0);
+            _inspectorTagsPanel.Children.Add(t2);
 
-            // Meta grid
-            _metaStatusText.Text = isActive ? "Aktif" : "Siap";
+            if (_selectedItem.IsFavorite)
+            {
+                _inspectorTagsPanel.Children.Add(ShadcnUi.CreateBadge("Favorite", ShadcnUi.Hex("#2B2312"), ShadcnUi.Warning, ShadcnUi.Hex("#52411B")));
+            }
+
+            _metaStatusText.Text = isActive ? "Active" : "Ready";
             _metaSizeText.Text = sizeLabel;
             _metaFormatText.Text = string.IsNullOrEmpty(ext) ? "Video" : (ext + " Video");
             _metaDateText.Text = dateLabel;
 
-            // Preview image
-            LoadThumbnailAsync(_selectedItem.FilePath, _inspectorImageSurface, _inspectorPlaceholderIcon);
+            LoadThumbnailAsync(_selectedItem.FilePath, _inspectorImageSurface, (FrameworkElement)_inspectorPlaceholderIcon);
         }
 
-        private void LoadThumbnailAsync(string filePath, Border targetSurface, TextBlock placeholder)
+        private void LoadThumbnailAsync(string filePath, Border targetSurface, FrameworkElement placeholder)
         {
             if (string.IsNullOrEmpty(filePath)) return;
 
@@ -1505,20 +1967,11 @@ namespace LiteWall
                     try
                     {
                         bmp = Imaging.CreateBitmapSourceFromHBitmap(
-                            hBitmap,
-                            IntPtr.Zero,
-                            Int32Rect.Empty,
-                            BitmapSizeOptions.FromEmptyOptions());
+                            hBitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
                         bmp.Freeze();
                     }
-                    catch
-                    {
-                        bmp = null;
-                    }
-                    finally
-                    {
-                        Win32Interop.DeleteThumbnailHandle(hBitmap);
-                    }
+                    catch { bmp = null; }
+                    finally { Win32Interop.DeleteThumbnailHandle(hBitmap); }
                 }
 
                 Dispatcher.BeginInvoke(new Action(() =>
@@ -1526,12 +1979,10 @@ namespace LiteWall
                     _thumbCache[filePath] = bmp;
                     if (bmp != null)
                     {
-                        // Avoid overwriting if inspector switched to another item
                         if (targetSurface == _inspectorImageSurface &&
                             (_selectedItem == null || !string.Equals(_selectedItem.FilePath, filePath, StringComparison.OrdinalIgnoreCase)))
-                        {
                             return;
-                        }
+
                         var brush = new ImageBrush(bmp) { Stretch = Stretch.UniformToFill };
                         RenderOptions.SetBitmapScalingMode(brush, BitmapScalingMode.HighQuality);
                         targetSurface.Background = brush;
@@ -1541,7 +1992,166 @@ namespace LiteWall
             });
         }
 
-        // ==================== ACTIONS ====================
+        // ==================== SYNC & ACTIONS ====================
+
+        public void SyncFromConfig()
+        {
+            _isUpdatingUi = true;
+            try
+            {
+                if (!string.IsNullOrEmpty(_config.VideoPath) && File.Exists(_config.VideoPath))
+                {
+                    var active = LibraryManager.AddOrGet(_library, _config.VideoPath);
+                    if (_selectedItem == null && active != null)
+                        _selectedItem = active;
+                }
+
+                _autoPauseCombo.SelectedIndex = (int)_config.AutoPause;
+                _stretchCombo.SelectedIndex = (int)_config.Stretch;
+                UpdateMonitorControlsState();
+                SyncAudioControlsInternal();
+
+                _freeVramSwitch.IsChecked = _config.FreeVramOnPause;
+                _batterySwitch.IsChecked = _config.PauseOnBattery;
+                _startupSwitch.IsChecked = _config.StartWithWindows;
+
+                RebuildGalleryCards();
+                UpdateInspector();
+            }
+            finally
+            {
+                _isUpdatingUi = false;
+            }
+        }
+
+        public void RefreshMonitors()
+        {
+            _isUpdatingUi = true;
+            try { UpdateMonitorControlsState(); }
+            finally { _isUpdatingUi = false; }
+        }
+
+        public void SetOptimizeBusy(bool busy, string label = null)
+        {
+            _isOptimizeBusy = busy;
+            _optimizeCircleBtn.IsEnabled = !busy && _selectedItem != null;
+            _settingsOptimizeBtn.IsEnabled = !busy;
+            SetButtonContent(_settingsOptimizeBtn, label ?? (busy ? "Optimizing..." : "Optimize Active Video (30fps)"), "zap", ShadcnUi.TextPrimary);
+        }
+
+        public void UpdateStatus(string text, bool isPlaying, bool isAutoPaused, bool isManualPaused)
+        {
+            _statusText.Text = text;
+            _sideStatusText.Text = text;
+            Brush dot = isPlaying ? ShadcnUi.Success : (isAutoPaused ? ShadcnUi.Warning : ShadcnUi.TextMuted);
+            _statusDot.Fill = dot;
+            _sideStatusDot.Fill = dot;
+            SetButtonContent(_sidePauseBtn, isManualPaused ? "Resume Wallpaper" : "Pause Wallpaper", isManualPaused ? "play" : "pause", ShadcnUi.TextPrimary);
+        }
+
+        private void UpdateMonitorControlsState()
+        {
+            var monitors = Win32Interop.GetActiveMonitors(AppConfig.MaxMonitors);
+            int count = monitors.Length;
+
+            // Update Mode Radio Cards
+            for (int i = 0; i < 3; i++)
+            {
+                bool selected = ((int)_config.MonitorMode == i);
+                _modeOptionCards[i].BorderBrush = selected ? ShadcnUi.Accent : ShadcnUi.Border;
+                _modeOptionCards[i].Background = selected ? ShadcnUi.AccentSoft : ShadcnUi.Elevated;
+                _modeOptionDots[i].Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            // Update visual monitor strip
+            _monitorVisualStrip.Children.Clear();
+            for (int i = 0; i < count; i++)
+            {
+                var m = monitors[i];
+                var orient = _config.GetOrientation(i);
+                bool showVertical = m.IsPortrait || orient == MonitorOrientation.Portrait || orient == MonitorOrientation.PortraitFlipped;
+                bool activeInMode = _config.MonitorMode != MultiMonitorMode.PrimaryOnly || m.IsPrimary || count == 1;
+
+                var box = new Border
+                {
+                    Width = showVertical ? 76 : 132,
+                    Height = showVertical ? 118 : 82,
+                    CornerRadius = new CornerRadius(10),
+                    Background = activeInMode ? ShadcnUi.AccentSoft : ShadcnUi.Card,
+                    BorderBrush = activeInMode ? ShadcnUi.Accent : ShadcnUi.Border,
+                    BorderThickness = new Thickness(activeInMode ? 1.5 : 1),
+                    Margin = new Thickness(6, 0, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var bs = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+                bs.Children.Add(new TextBlock
+                {
+                    Text = "Display " + (i + 1),
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = activeInMode ? ShadcnUi.TextPrimary : ShadcnUi.TextMuted,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                });
+                bs.Children.Add(new TextBlock
+                {
+                    Text = m.Bounds.Width + "×" + m.Bounds.Height,
+                    FontSize = 10,
+                    Foreground = ShadcnUi.TextSecondary,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+                bs.Children.Add(new TextBlock
+                {
+                    Text = showVertical ? "Portrait" : "Landscape",
+                    FontSize = 9.5,
+                    Foreground = activeInMode ? ShadcnUi.Accent : ShadcnUi.TextMuted,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+                box.Child = bs;
+                _monitorVisualStrip.Children.Add(box);
+            }
+
+            if (_config.MonitorMode == MultiMonitorMode.Span)
+            {
+                _monitorHintText.Text = count > 1
+                    ? string.Format("{0} displays detected. One continuous video spans across all screens (orientation follows Display 1).", count)
+                    : "1 display detected. Connect a 2nd or 3rd monitor to use Span mode.";
+            }
+            else if (_config.MonitorMode == MultiMonitorMode.Duplicate)
+            {
+                _monitorHintText.Text = count > 1
+                    ? string.Format("{0} displays detected. Configure Landscape or Portrait independently for each monitor below.", count)
+                    : "1 display detected. Connect a 2nd or 3rd monitor to use Duplicate mode.";
+            }
+            else
+            {
+                _monitorHintText.Text = string.Format("{0} display(s) detected. Live wallpaper runs on your primary monitor only.", count);
+            }
+
+            for (int i = 0; i < AppConfig.MaxMonitors; i++)
+            {
+                bool exists = i < count;
+                if (exists)
+                {
+                    _monitorLabels[i].Text = monitors[i].DisplaySummary;
+                    _monitorLabels[i].Foreground = ShadcnUi.TextPrimary;
+                }
+                else
+                {
+                    _monitorLabels[i].Text = "Monitor " + (i + 1) + " (Not connected)";
+                    _monitorLabels[i].Foreground = ShadcnUi.TextMuted;
+                }
+
+                bool canEdit = exists && (
+                    _config.MonitorMode == MultiMonitorMode.Duplicate ||
+                    (_config.MonitorMode == MultiMonitorMode.Span && i == 0) ||
+                    (_config.MonitorMode == MultiMonitorMode.PrimaryOnly && (monitors[i].IsPrimary || (count == 1 && i == 0))));
+
+                _monitorOrientCombos[i].IsEnabled = canEdit;
+                _monitorOrientCombos[i].SelectedIndex = (int)_config.GetOrientation(i);
+            }
+        }
 
         private void ApplySelectedWallpaper()
         {
@@ -1553,10 +2163,10 @@ namespace LiteWall
         private void RemoveSelectedFromLibrary()
         {
             if (_selectedItem == null) return;
-            string removedPath = _selectedItem.FilePath;
+            string removed = _selectedItem.FilePath;
             _library.Remove(_selectedItem);
             LibraryManager.Save(_library);
-            _thumbCache.Remove(removedPath);
+            _thumbCache.Remove(removed);
             _selectedItem = _library.FirstOrDefault();
             RebuildGalleryCards();
             UpdateInspector();
@@ -1580,18 +2190,32 @@ namespace LiteWall
         private void OpenSelectedInExplorer()
         {
             if (_selectedItem == null || !File.Exists(_selectedItem.FilePath)) return;
+            try { Process.Start("explorer.exe", "/select,\"" + _selectedItem.FilePath + "\""); } catch { }
+        }
+
+        private static void OpenAppDataFolder()
+        {
             try
             {
-                Process.Start("explorer.exe", "/select,\"" + _selectedItem.FilePath + "\"");
+                string dir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LiteWall");
+                Directory.CreateDirectory(dir);
+                Process.Start("explorer.exe", dir);
             }
             catch { }
+        }
+
+        private static void OpenUrl(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) return;
+            try { Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true }); } catch { }
         }
 
         private void BrowseAndAddVideos()
         {
             var dlg = new OpenFileDialog
             {
-                Title = "Tambah Video ke Library LiteWall",
+                Title = "Add Video Wallpapers to LiteWall Library",
                 Multiselect = true,
                 Filter = "Video Files (*.mp4;*.wmv;*.mov;*.avi;*.mkv;*.m4v)|*.mp4;*.wmv;*.mov;*.avi;*.mkv;*.m4v|All Files (*.*)|*.*"
             };
@@ -1604,213 +2228,15 @@ namespace LiteWall
                     var item = LibraryManager.AddOrGet(_library, file);
                     if (firstAdded == null) firstAdded = item;
                 }
-
                 if (firstAdded != null)
                 {
                     _selectedItem = firstAdded;
-                    if (_currentPage != NavPage.Library && _currentPage != NavPage.Favorites)
-                        SwitchPage(NavPage.Library);
-                    else
-                    {
-                        RebuildGalleryCards();
-                        UpdateInspector();
-                    }
-
-                    // If user added a single video or no video is playing yet, set it immediately!
+                    SwitchPage(NavPage.Library);
                     if (dlg.FileNames.Length == 1 || string.IsNullOrEmpty(_config.VideoPath))
-                    {
                         ApplySelectedWallpaper();
-                    }
                 }
             }
         }
-
-        // ==================== PUBLIC SYNC API ====================
-
-        public void SyncFromConfig()
-        {
-            _isUpdatingUi = true;
-            try
-            {
-                if (!string.IsNullOrEmpty(_config.VideoPath) && File.Exists(_config.VideoPath))
-                {
-                    var activeItem = LibraryManager.AddOrGet(_library, _config.VideoPath);
-                    if (_selectedItem == null && activeItem != null)
-                        _selectedItem = activeItem;
-                }
-
-                _autoPauseCombo.SelectedIndex = (int)_config.AutoPause;
-                _stretchCombo.SelectedIndex = (int)_config.Stretch;
-                _monitorModeCombo.SelectedIndex = (int)_config.MonitorMode;
-                UpdateMonitorControlsState();
-
-                _muteCheck.IsChecked = _config.IsMuted;
-                _quickMuteCheck.IsChecked = _config.IsMuted;
-                double volPct = Math.Round(_config.Volume * 100);
-                _volumeSlider.Value = volPct;
-                _quickVolumeSlider.Value = volPct;
-                _volumeSlider.IsEnabled = !_config.IsMuted;
-                _quickVolumeSlider.IsEnabled = !_config.IsMuted;
-                string volText = _config.IsMuted ? "Mute" : ((int)volPct + "%");
-                _volumeLabel.Text = volText;
-                _quickVolumeLabel.Text = volText;
-
-                _freeVramCheck.IsChecked = _config.FreeVramOnPause;
-                _batteryCheck.IsChecked = _config.PauseOnBattery;
-                _startupCheck.IsChecked = _config.StartWithWindows;
-
-                RebuildGalleryCards();
-                UpdateInspector();
-            }
-            finally
-            {
-                _isUpdatingUi = false;
-            }
-        }
-
-        public void RefreshMonitors()
-        {
-            _isUpdatingUi = true;
-            try
-            {
-                UpdateMonitorControlsState();
-            }
-            finally
-            {
-                _isUpdatingUi = false;
-            }
-        }
-
-        public void SetOptimizeBusy(bool busy, string label = null)
-        {
-            _isOptimizeBusy = busy;
-            _optimizeCircleBtn.IsEnabled = !busy && _selectedItem != null;
-            _settingsOptimizeBtn.IsEnabled = !busy;
-            _settingsOptimizeBtn.Content = label ?? (busy ? "⏳ Mengoptimalkan..." : "⚡ Optimalkan Video Aktif (30fps)");
-        }
-
-        public void UpdateStatus(string text, bool isPlaying, bool isAutoPaused, bool isManualPaused)
-        {
-            _statusText.Text = text;
-            Brush dotBrush;
-            if (isPlaying)
-                dotBrush = BrushFromHex("#22C55E");
-            else if (isAutoPaused)
-                dotBrush = BrushFromHex("#F59E0B");
-            else
-                dotBrush = BrushFromHex("#64748B");
-
-            _statusDot.Fill = dotBrush;
-            _railStatusDot.Fill = dotBrush;
-            _railPauseIcon.Text = isManualPaused ? "▶" : "⏸";
-            _railPauseBtn.ToolTip = isManualPaused ? "Resume Wallpaper" : "Pause Wallpaper";
-        }
-
-        private void UpdateMonitorControlsState()
-        {
-            var monitors = Win32Interop.GetActiveMonitors(AppConfig.MaxMonitors);
-            int count = monitors.Length;
-
-            // Rebuild visual monitor diagram
-            _monitorVisualStrip.Children.Clear();
-            for (int i = 0; i < count; i++)
-            {
-                var m = monitors[i];
-                var orient = _config.GetOrientation(i);
-                bool showVertical = m.IsPortrait || orient == MonitorOrientation.Portrait || orient == MonitorOrientation.PortraitFlipped;
-                bool activeInMode = _config.MonitorMode != MultiMonitorMode.PrimaryOnly || m.IsPrimary || count == 1;
-
-                var monBox = new Border
-                {
-                    Width = showVertical ? 76 : 126,
-                    Height = showVertical ? 116 : 78,
-                    CornerRadius = new CornerRadius(10),
-                    Background = BrushFromHex(activeInMode ? "#1A2E47" : "#131822"),
-                    BorderBrush = BrushFromHex(activeInMode ? "#7EB8F7" : "#283244"),
-                    BorderThickness = new Thickness(activeInMode ? 1.5 : 1),
-                    Margin = new Thickness(6, 0, 6, 0),
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                var boxStack = new StackPanel
-                {
-                    VerticalAlignment = VerticalAlignment.Center,
-                    HorizontalAlignment = HorizontalAlignment.Center
-                };
-                boxStack.Children.Add(new TextBlock
-                {
-                    Text = "Monitor " + (i + 1),
-                    FontSize = 11.5,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = BrushFromHex(activeInMode ? "#F8FAFC" : "#64748B"),
-                    HorizontalAlignment = HorizontalAlignment.Center
-                });
-                boxStack.Children.Add(new TextBlock
-                {
-                    Text = m.Bounds.Width + "×" + m.Bounds.Height,
-                    FontSize = 10,
-                    Foreground = BrushFromHex("#94A3B8"),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Margin = new Thickness(0, 2, 0, 0)
-                });
-                boxStack.Children.Add(new TextBlock
-                {
-                    Text = showVertical ? "Portrait" : "Landscape",
-                    FontSize = 9.5,
-                    Foreground = BrushFromHex(activeInMode ? "#93C5FD" : "#475569"),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Margin = new Thickness(0, 2, 0, 0)
-                });
-                monBox.Child = boxStack;
-                _monitorVisualStrip.Children.Add(monBox);
-            }
-
-            if (_config.MonitorMode == MultiMonitorMode.Span)
-            {
-                _monitorHintText.Text = count > 1
-                    ? string.Format("Terdeteksi {0} monitor. 1 video membentang nyambung melintasi semua layar (orientasi mengikuti Monitor 1).", count)
-                    : "Terdeteksi 1 monitor. Sambungkan monitor ke-2/ke-3 untuk mode Nyambung (Span).";
-            }
-            else if (_config.MonitorMode == MultiMonitorMode.Duplicate)
-            {
-                _monitorHintText.Text = count > 1
-                    ? string.Format("Terdeteksi {0} monitor. Video diduplikat ke tiap layar — atur Portrait/Landscape masing-masing monitor di bawah.", count)
-                    : "Terdeteksi 1 monitor. Sambungkan monitor ke-2/ke-3 untuk mode Duplikat.";
-            }
-            else
-            {
-                _monitorHintText.Text = string.Format("Terdeteksi {0} monitor. Hanya Monitor Utama yang menampilkan live wallpaper.", count);
-            }
-
-            for (int i = 0; i < AppConfig.MaxMonitors; i++)
-            {
-                bool exists = i < count;
-                if (exists)
-                {
-                    _monitorLabels[i].Text = monitors[i].DisplaySummary;
-                    _monitorLabels[i].Foreground = BrushFromHex("#E2E8F0");
-                }
-                else
-                {
-                    _monitorLabels[i].Text = "Monitor " + (i + 1) + " (Tidak terdeteksi)";
-                    _monitorLabels[i].Foreground = BrushFromHex("#64748B");
-                }
-
-                bool canEditOrient;
-                if (!exists)
-                    canEditOrient = false;
-                else if (_config.MonitorMode == MultiMonitorMode.Duplicate)
-                    canEditOrient = true;
-                else if (_config.MonitorMode == MultiMonitorMode.Span)
-                    canEditOrient = (i == 0);
-                else
-                    canEditOrient = monitors[i].IsPrimary || (count == 1 && i == 0);
-
-                _monitorOrientCombos[i].IsEnabled = canEditOrient;
-                _monitorOrientCombos[i].SelectedIndex = (int)_config.GetOrientation(i);
-            }
-        }
-
-        // ==================== EVENTS ====================
 
         private void OnDragOver(object sender, DragEventArgs e)
         {
@@ -1854,16 +2280,16 @@ namespace LiteWall
         private void OnAudioChanged(object sender, RoutedEventArgs e)
         {
             if (_isUpdatingUi) return;
-            _config.IsMuted = _muteCheck.IsChecked == true;
-            SyncAudioControls();
+            _config.IsMuted = _muteSwitch.IsChecked == true;
+            SyncAudioControlsInternal();
             if (_onSettingsChanged != null) _onSettingsChanged();
         }
 
         private void OnQuickAudioChanged(object sender, RoutedEventArgs e)
         {
             if (_isUpdatingUi) return;
-            _config.IsMuted = _quickMuteCheck.IsChecked == true;
-            SyncAudioControls();
+            _config.IsMuted = _quickMuteSwitch.IsChecked == true;
+            SyncAudioControlsInternal();
             if (_onSettingsChanged != null) _onSettingsChanged();
         }
 
@@ -1871,7 +2297,7 @@ namespace LiteWall
         {
             if (_isUpdatingUi) return;
             _config.Volume = _volumeSlider.Value / 100.0;
-            SyncAudioControls();
+            SyncAudioControlsInternal();
             if (_onSettingsChanged != null) _onSettingsChanged();
         }
 
@@ -1879,42 +2305,43 @@ namespace LiteWall
         {
             if (_isUpdatingUi) return;
             _config.Volume = _quickVolumeSlider.Value / 100.0;
-            SyncAudioControls();
+            SyncAudioControlsInternal();
             if (_onSettingsChanged != null) _onSettingsChanged();
         }
 
-        private void SyncAudioControls()
+        private void SyncAudioControlsInternal()
         {
+            bool prev = _isUpdatingUi;
             _isUpdatingUi = true;
             try
             {
                 double pct = Math.Round(_config.Volume * 100);
-                _muteCheck.IsChecked = _config.IsMuted;
-                _quickMuteCheck.IsChecked = _config.IsMuted;
+                _muteSwitch.IsChecked = _config.IsMuted;
+                _quickMuteSwitch.IsChecked = _config.IsMuted;
                 _volumeSlider.Value = pct;
                 _quickVolumeSlider.Value = pct;
                 _volumeSlider.IsEnabled = !_config.IsMuted;
                 _quickVolumeSlider.IsEnabled = !_config.IsMuted;
-                string lbl = _config.IsMuted ? "Mute" : ((int)pct + "%");
-                _volumeLabel.Text = lbl;
-                _quickVolumeLabel.Text = lbl;
+                string txt = _config.IsMuted ? "Muted" : ((int)pct + "%");
+                _volumeLabel.Text = txt;
+                _quickVolumeLabel.Text = txt;
             }
             finally
             {
-                _isUpdatingUi = false;
+                _isUpdatingUi = prev;
             }
         }
 
-        private void OnCheckOptionsChanged(object sender, RoutedEventArgs e)
+        private void OnSwitchOptionsChanged(object sender, RoutedEventArgs e)
         {
             if (_isUpdatingUi) return;
-            _config.FreeVramOnPause = _freeVramCheck.IsChecked == true;
-            _config.PauseOnBattery = _batteryCheck.IsChecked == true;
-            _config.StartWithWindows = _startupCheck.IsChecked == true;
+            _config.FreeVramOnPause = _freeVramSwitch.IsChecked == true;
+            _config.PauseOnBattery = _batterySwitch.IsChecked == true;
+            _config.StartWithWindows = _startupSwitch.IsChecked == true;
             if (_onSettingsChanged != null) _onSettingsChanged();
         }
 
-        // ==================== HELPERS & STYLING ====================
+        // ==================== UI COMPONENT HELPERS ====================
 
         private bool IsCurrentlyActive(string filePath)
         {
@@ -1926,8 +2353,7 @@ namespace LiteWall
         private static bool IsSupportedVideo(string path)
         {
             string ext = System.IO.Path.GetExtension(path);
-            if (string.IsNullOrEmpty(ext)) return false;
-            return SupportedExts.Contains(ext.ToLowerInvariant());
+            return !string.IsNullOrEmpty(ext) && SupportedExts.Contains(ext.ToLowerInvariant());
         }
 
         private static string FormatFileSize(long bytes)
@@ -1939,26 +2365,227 @@ namespace LiteWall
             return Math.Max(1, bytes / 1024L) + " KB";
         }
 
-        private static TextBlock CreateMetaItem(Grid grid, int row, int col, string icon, string initialText)
+        private static TextBlock CreateSidebarSectionLabel(string text)
+        {
+            return new TextBlock
+            {
+                Text = text,
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ShadcnUi.TextMuted,
+                Margin = new Thickness(8, 2, 0, 6)
+            };
+        }
+
+        private static Button CreateSidebarNavButton(string lucideIcon, string label, out TextBlock badgeText)
+        {
+            var g = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var ico = (FrameworkElement)LucideIcons.Create(lucideIcon, 16, ShadcnUi.TextSecondary);
+            ico.Margin = new Thickness(0, 0, 10, 0);
+            Grid.SetColumn(ico, 0);
+            g.Children.Add(ico);
+
+            var tb = new TextBlock
+            {
+                Text = label,
+                FontSize = 13,
+                FontWeight = FontWeights.Medium,
+                Foreground = ShadcnUi.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(tb, 1);
+            g.Children.Add(tb);
+
+            badgeText = new TextBlock
+            {
+                Text = "",
+                FontSize = 11,
+                Foreground = ShadcnUi.TextMuted,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(badgeText, 2);
+            g.Children.Add(badgeText);
+
+            var btn = new Button
+            {
+                Content = g,
+                Tag = new object[] { lucideIcon, tb },
+                Height = 36,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(10, 0, 10, 0),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand,
+                Margin = new Thickness(0, 0, 0, 3)
+            };
+            btn.Template = ShadcnUi.BuildButtonTemplate(8, ShadcnUi.Elevated);
+            return btn;
+        }
+
+        private static void SetSidebarNavActive(Button btn, bool active)
+        {
+            btn.Background = active ? ShadcnUi.AccentSoft : Brushes.Transparent;
+            var g = btn.Content as Grid;
+            var tag = btn.Tag as object[];
+            if (g != null && tag != null && tag.Length == 2)
+            {
+                string iconName = (string)tag[0];
+                var tb = (TextBlock)tag[1];
+                tb.Foreground = active ? ShadcnUi.TextPrimary : ShadcnUi.TextSecondary;
+                tb.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
+
+                if (g.Children.Count > 0)
+                {
+                    var newIcon = (FrameworkElement)LucideIcons.Create(iconName, 16, active ? ShadcnUi.Accent : ShadcnUi.TextSecondary);
+                    newIcon.Margin = new Thickness(0, 0, 10, 0);
+                    Grid.SetColumn(newIcon, 0);
+                    g.Children.RemoveAt(0);
+                    g.Children.Insert(0, newIcon);
+                }
+            }
+        }
+
+        private static Button CreateTitleBarIconBtn(string lucideIcon, Brush hoverBg, string tooltip)
+        {
+            var btn = new Button
+            {
+                Content = LucideIcons.Create(lucideIcon, 13, ShadcnUi.TextSecondary, false, 1.8),
+                Width = 34,
+                Height = 28,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand,
+                ToolTip = tooltip,
+                Margin = new Thickness(2, 0, 0, 0)
+            };
+            WindowChrome.SetIsHitTestVisibleInChrome(btn, true);
+            btn.Template = ShadcnUi.BuildButtonTemplate(6, hoverBg);
+            return btn;
+        }
+
+        private static void SetButtonContent(Button btn, string text, string lucideIcon, Brush fg)
+        {
+            var stack = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            if (!string.IsNullOrEmpty(lucideIcon))
+            {
+                var ico = (FrameworkElement)LucideIcons.Create(lucideIcon, 14.5, fg);
+                ico.Margin = new Thickness(0, 0, 7, 0);
+                stack.Children.Add(ico);
+            }
+            stack.Children.Add(new TextBlock
+            {
+                Text = text,
+                FontSize = 12.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = fg,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            btn.Content = stack;
+        }
+
+        private static StackPanel CreateCardHeading(string title, string subtitle)
+        {
+            var st = new StackPanel();
+            st.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 14.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = ShadcnUi.TextPrimary
+            });
+            if (!string.IsNullOrEmpty(subtitle))
+            {
+                st.Children.Add(new TextBlock
+                {
+                    Text = subtitle,
+                    FontSize = 11.5,
+                    Foreground = ShadcnUi.TextSecondary,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+            }
+            return st;
+        }
+
+        private static TextBlock CreateFieldLabel(string text, double topMargin)
+        {
+            return new TextBlock
+            {
+                Text = text,
+                FontSize = 12,
+                FontWeight = FontWeights.Medium,
+                Foreground = ShadcnUi.TextPrimary,
+                Margin = new Thickness(0, topMargin, 0, 6)
+            };
+        }
+
+        private static Border CreateDivider(double topMargin)
+        {
+            return new Border
+            {
+                Height = 1,
+                Background = ShadcnUi.Border,
+                Margin = new Thickness(0, topMargin, 0, 0)
+            };
+        }
+
+        private static Grid CreateSwitchRow(string title, string subtitle, CheckBox sw, double topMargin = 0)
+        {
+            var g = new Grid { Margin = new Thickness(0, topMargin, 0, 0) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var st = new StackPanel { Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+            st.Children.Add(new TextBlock
+            {
+                Text = title,
+                FontSize = 12.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = ShadcnUi.TextPrimary
+            });
+            if (!string.IsNullOrEmpty(subtitle))
+            {
+                st.Children.Add(new TextBlock
+                {
+                    Text = subtitle,
+                    FontSize = 11,
+                    Foreground = ShadcnUi.TextSecondary,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+            }
+            Grid.SetColumn(st, 0);
+            g.Children.Add(st);
+
+            Grid.SetColumn(sw, 1);
+            g.Children.Add(sw);
+            return g;
+        }
+
+        private static TextBlock CreateMetaCell(Grid grid, int row, int col, string lucideIcon, string text)
         {
             var sp = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 Margin = new Thickness(0, row == 0 ? 0 : 8, 6, 0)
             };
-            sp.Children.Add(new TextBlock
-            {
-                Text = icon,
-                FontSize = 11.5,
-                Foreground = BrushFromHex("#93C5FD"),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 6, 0)
-            });
+            var ico = (FrameworkElement)LucideIcons.Create(lucideIcon, 13, ShadcnUi.Accent);
+            ico.Margin = new Thickness(0, 0, 6, 0);
+            sp.Children.Add(ico);
+
             var tb = new TextBlock
             {
-                Text = initialText,
+                Text = text,
                 FontSize = 11.5,
-                Foreground = BrushFromHex("#DBEAFE"),
+                Foreground = ShadcnUi.TextSecondary,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -1969,237 +2596,23 @@ namespace LiteWall
             return tb;
         }
 
-        private static Border CreateTagChip(string text)
+        private static TextBox CreateDarkTextBox(string placeholder)
         {
-            return new Border
+            return new TextBox
             {
-                Background = BrushFromHex("#243B59"),
-                BorderBrush = BrushFromHex("#33537A"),
+                Height = 34,
+                Background = ShadcnUi.Elevated,
+                Foreground = ShadcnUi.TextPrimary,
+                BorderBrush = ShadcnUi.Border,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(7),
-                Padding = new Thickness(8, 3, 8, 3),
-                Margin = new Thickness(0, 0, 6, 0),
-                Child = new TextBlock
-                {
-                    Text = text,
-                    FontSize = 10.5,
-                    Foreground = BrushFromHex("#DBEAFE")
-                }
-            };
-        }
-
-        private static Border CreateSectionCard(string headerTitle)
-        {
-            var stack = new StackPanel();
-            stack.Children.Add(new TextBlock
-            {
-                Text = headerTitle,
-                FontSize = 10.5,
-                FontWeight = FontWeights.Bold,
-                Foreground = BrushFromHex("#64748B"),
-                Margin = new Thickness(0, 0, 0, 12)
-            });
-            return new Border
-            {
-                Background = BrushFromHex("#151A24"),
-                BorderBrush = BrushFromHex("#232C3C"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(16),
-                Margin = new Thickness(0, 0, 0, 14),
-                Child = stack
-            };
-        }
-
-        private static TextBlock CreateLabel(string text, double topMargin = 0)
-        {
-            return new TextBlock
-            {
-                Text = text,
-                FontSize = 12,
-                Foreground = BrushFromHex("#CBD5E1"),
-                Margin = new Thickness(0, topMargin, 0, 5)
-            };
-        }
-
-        private static ComboBox CreateComboBox(string[] items)
-        {
-            var cb = new ComboBox
-            {
-                Height = 32,
+                CaretBrush = ShadcnUi.Accent,
+                Padding = new Thickness(8, 6, 8, 6),
                 FontSize = 12.5,
-                VerticalContentAlignment = VerticalAlignment.Center
+                ToolTip = placeholder
             };
-            foreach (var item in items) cb.Items.Add(item);
-            return cb;
         }
 
-        private static Button CreateTitleBarButton(string glyph, string hoverHex, string tooltip)
-        {
-            var btn = new Button
-            {
-                Content = glyph,
-                Width = 34,
-                Height = 26,
-                FontSize = 11.5,
-                Foreground = BrushFromHex("#CBD5E1"),
-                Background = Brushes.Transparent,
-                BorderThickness = new Thickness(0),
-                Cursor = Cursors.Hand,
-                ToolTip = tooltip,
-                Margin = new Thickness(2, 0, 0, 0)
-            };
-            WindowChrome.SetIsHitTestVisibleInChrome(btn, true);
-            btn.Template = BuildRoundedButtonTemplate(6, hoverHex);
-            return btn;
-        }
-
-        private static Button CreateNavRailButton(string icon, string label)
-        {
-            var sp = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-            sp.Children.Add(new TextBlock
-            {
-                Text = icon,
-                FontSize = 16,
-                HorizontalAlignment = HorizontalAlignment.Center
-            });
-            sp.Children.Add(new TextBlock
-            {
-                Text = label,
-                FontSize = 9.5,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(0, 2, 0, 0)
-            });
-
-            var btn = new Button
-            {
-                Content = sp,
-                Width = 58,
-                Height = 48,
-                Background = Brushes.Transparent,
-                Foreground = BrushFromHex("#94A3B8"),
-                BorderThickness = new Thickness(0),
-                Cursor = Cursors.Hand,
-                Margin = new Thickness(0, 0, 0, 6)
-            };
-            btn.Template = BuildRoundedButtonTemplate(12, "#1E2635");
-            return btn;
-        }
-
-        private static void SetNavButtonActive(Button btn, bool active)
-        {
-            btn.Background = active ? BrushFromHex("#203756") : Brushes.Transparent;
-            btn.Foreground = active ? BrushFromHex("#93C5FD") : BrushFromHex("#94A3B8");
-        }
-
-        private static Button CreateCompactIconButton(string glyph, out TextBlock glyphText, string tooltip)
-        {
-            glyphText = new TextBlock
-            {
-                Text = glyph,
-                FontSize = 13.5,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            var btn = new Button
-            {
-                Content = glyphText,
-                Width = 36,
-                Height = 32,
-                Background = Brushes.Transparent,
-                Foreground = BrushFromHex("#CBD5E1"),
-                BorderThickness = new Thickness(0),
-                Cursor = Cursors.Hand,
-                ToolTip = tooltip,
-                Margin = new Thickness(0, 2, 0, 2)
-            };
-            btn.Template = BuildRoundedButtonTemplate(9, "#1E2636");
-            return btn;
-        }
-
-        private static Button CreatePillButton(string text, string bgHex, string fgHex, string hoverHex)
-        {
-            var tb = new TextBlock
-            {
-                Text = text,
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = BrushFromHex(fgHex),
-                VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
-            return CreatePillButtonContent(tb, bgHex, hoverHex);
-        }
-
-        private static Button CreatePillButtonContent(object content, string bgHex, string hoverHex)
-        {
-            var btn = new Button
-            {
-                Content = content,
-                Background = BrushFromHex(bgHex),
-                BorderThickness = new Thickness(0),
-                Cursor = Cursors.Hand
-            };
-            btn.Template = BuildRoundedButtonTemplate(18, hoverHex);
-            return btn;
-        }
-
-        private static Button CreateCircleButton(string glyph, string bgHex, string fgHex, string hoverHex, double size)
-        {
-            TextBlock dummy;
-            return CreateCircleButton(glyph, bgHex, fgHex, hoverHex, size, out dummy);
-        }
-
-        private static Button CreateCircleButton(string glyph, string bgHex, string fgHex, string hoverHex, double size, out TextBlock iconText)
-        {
-            iconText = new TextBlock
-            {
-                Text = glyph,
-                FontSize = size >= 34 ? 14 : 12,
-                Foreground = BrushFromHex(fgHex),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            var btn = new Button
-            {
-                Content = iconText,
-                Width = size,
-                Height = size,
-                Background = BrushFromHex(bgHex),
-                BorderThickness = new Thickness(0),
-                Cursor = Cursors.Hand
-            };
-            btn.Template = BuildRoundedButtonTemplate(size / 2.0, hoverHex);
-            return btn;
-        }
-
-        private static ControlTemplate BuildRoundedButtonTemplate(double radius, string hoverHex)
-        {
-            var template = new ControlTemplate(typeof(Button));
-            var borderFactory = new FrameworkElementFactory(typeof(Border), "bd");
-            borderFactory.SetValue(Border.CornerRadiusProperty, new CornerRadius(radius));
-            borderFactory.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
-            borderFactory.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
-
-            var presenterFactory = new FrameworkElementFactory(typeof(ContentPresenter));
-            presenterFactory.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
-            presenterFactory.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
-            borderFactory.AppendChild(presenterFactory);
-
-            template.VisualTree = borderFactory;
-
-            var hoverTrigger = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            hoverTrigger.Setters.Add(new Setter(Border.BackgroundProperty, BrushFromHex(hoverHex), "bd"));
-            template.Triggers.Add(hoverTrigger);
-
-            var disabledTrigger = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
-            disabledTrigger.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45, "bd"));
-            template.Triggers.Add(disabledTrigger);
-
-            return template;
-        }
-
-        private void TrySetWindowIcon()
+        private static BitmapSource TryLoadPurpleAppIcon()
         {
             try
             {
@@ -2208,19 +2621,15 @@ namespace LiteWall
                 {
                     if (ico != null)
                     {
-                        Icon = Imaging.CreateBitmapSourceFromHIcon(
-                            ico.Handle,
-                            Int32Rect.Empty,
-                            BitmapSizeOptions.FromEmptyOptions());
+                        var src = Imaging.CreateBitmapSourceFromHIcon(
+                            ico.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                        src.Freeze();
+                        return src;
                     }
                 }
             }
             catch { }
-        }
-
-        private static SolidColorBrush BrushFromHex(string hex)
-        {
-            return (SolidColorBrush)new BrushConverter().ConvertFromString(hex);
+            return null;
         }
     }
 }

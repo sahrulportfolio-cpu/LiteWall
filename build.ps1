@@ -16,6 +16,18 @@ $extraArgs = @()
 if (Test-Path $ico) { $extraArgs += "/win32icon:$ico" }
 if (Test-Path $manifest) { $extraArgs += "/win32manifest:$manifest" }
 
+# Embed DM Sans font weights & recommended 4K site screenshots into standalone exe
+$fontsDir = Join-Path $PSScriptRoot "assets\fonts"
+foreach ($f in @("DMSans-Regular.ttf", "DMSans-Medium.ttf", "DMSans-SemiBold.ttf", "DMSans-Bold.ttf")) {
+    $fp = Join-Path $fontsDir $f
+    if (Test-Path $fp) { $extraArgs += "/resource:$fp,$f" }
+}
+$sitesDir = Join-Path $PSScriptRoot "assets\sites"
+foreach ($s in @("motionbgs", "moewalls", "livewallpapers4free", "backiee")) {
+    $sp = Join-Path $sitesDir "$s.jpg"
+    if (Test-Path $sp) { $extraArgs += "/resource:$sp,site_$s.jpg" }
+}
+
 & $csc `
     /nologo `
     /target:winexe `
@@ -34,6 +46,8 @@ if (Test-Path $manifest) { $extraArgs += "/win32manifest:$manifest" }
     (Join-Path $PSScriptRoot "AssemblyInfo.cs") `
     (Join-Path $PSScriptRoot "ConfigManager.cs") `
     (Join-Path $PSScriptRoot "Win32Interop.cs") `
+    (Join-Path $PSScriptRoot "LucideIcons.cs") `
+    (Join-Path $PSScriptRoot "ShadcnUi.cs") `
     (Join-Path $PSScriptRoot "WallpaperWindow.cs") `
     (Join-Path $PSScriptRoot "ControlPanelWindow.cs") `
     (Join-Path $PSScriptRoot "Program.cs")
@@ -53,7 +67,7 @@ Copy-Item $out (Join-Path $releaseDir "LiteWall.exe") -Force
 $guidePath = Join-Path $releaseDir "CARA_PAKAI.txt"
 @"
 ==================================================
-  LiteWall v2.2.0 — Ultra-Light Live Wallpaper
+  LiteWall v2.3.0 — Ultra-Light Live Wallpaper
 ==================================================
 
 Cara Pakai (Tanpa Install):
@@ -78,7 +92,7 @@ Catatan:
 - Tidak perlu install apa pun di Windows 10 & Windows 11.
 "@ | Set-Content -Path $guidePath -Encoding UTF8
 
-$zipPath = Join-Path $releaseDir "LiteWall_v2.2.0_Portable.zip"
+$zipPath = Join-Path $releaseDir "LiteWall_v2.3.0_Portable.zip"
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 Compress-Archive -Path (Join-Path $releaseDir "LiteWall.exe"), $guidePath -DestinationPath $zipPath -CompressionLevel Optimal
 $zipKb = [math]::Round((Get-Item $zipPath).Length / 1KB, 1)

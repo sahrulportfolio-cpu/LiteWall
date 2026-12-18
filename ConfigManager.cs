@@ -373,4 +373,144 @@ namespace LiteWall
             return item;
         }
     }
+
+    public class WallpaperSiteItem
+    {
+        public string Name { get; set; }
+        public string Url { get; set; }
+        public string Description { get; set; }
+        public string Tag { get; set; }
+        public string EmbeddedImageName { get; set; }
+        public bool IsCustom { get; set; }
+    }
+
+    public static class SiteManager
+    {
+        private static readonly string SitesDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "LiteWall");
+        private static readonly string SitesPath = Path.Combine(SitesDir, "custom_sites.tsv");
+
+        public static List<WallpaperSiteItem> GetBuiltInSites()
+        {
+            return new List<WallpaperSiteItem>
+            {
+                new WallpaperSiteItem
+                {
+                    Name = "MotionBGs",
+                    Url = "https://motionbgs.com",
+                    Description = "Curated 4K animated loops, anime, cyberpunk & minimalist live backgrounds.",
+                    Tag = "4K Live",
+                    EmbeddedImageName = "site_motionbgs.jpg",
+                    IsCustom = false
+                },
+                new WallpaperSiteItem
+                {
+                    Name = "MoeWalls",
+                    Url = "https://moewalls.com",
+                    Description = "Massive collection of free HD & 4K anime, gaming, and aesthetic MP4 wallpapers.",
+                    Tag = "Anime & Gaming",
+                    EmbeddedImageName = "site_moewalls.jpg",
+                    IsCustom = false
+                },
+                new WallpaperSiteItem
+                {
+                    Name = "LiveWallpapers4Free",
+                    Url = "https://livewallpapers4free.com",
+                    Description = "Free desktop live wallpapers across sci-fi, nature, abstract & fantasy genres.",
+                    Tag = "Free 4K",
+                    EmbeddedImageName = "site_livewallpapers4free.jpg",
+                    IsCustom = false
+                },
+                new WallpaperSiteItem
+                {
+                    Name = "Backiee",
+                    Url = "https://backiee.com",
+                    Description = "High-resolution 4K, 5K & ultrawide wallpapers with community collections.",
+                    Tag = "4K / Ultrawide",
+                    EmbeddedImageName = "site_backiee.jpg",
+                    IsCustom = false
+                }
+            };
+        }
+
+        public static List<WallpaperSiteItem> LoadCustomSites()
+        {
+            var list = new List<WallpaperSiteItem>();
+            try
+            {
+                if (File.Exists(SitesPath))
+                {
+                    foreach (var raw in File.ReadAllLines(SitesPath))
+                    {
+                        if (string.IsNullOrWhiteSpace(raw) || raw.StartsWith("#")) continue;
+                        var parts = raw.Split('\t');
+                        if (parts.Length < 2) continue;
+                        string name = parts[0].Trim();
+                        string url = NormalizeUrl(parts[1].Trim());
+                        if (string.IsNullOrEmpty(url)) continue;
+                        list.Add(new WallpaperSiteItem
+                        {
+                            Name = string.IsNullOrEmpty(name) ? GetHostLabel(url) : name,
+                            Url = url,
+                            Description = "Custom wallpaper website added by you.",
+                            Tag = "Custom",
+                            EmbeddedImageName = null,
+                            IsCustom = true
+                        });
+                    }
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        public static void SaveCustomSites(IEnumerable<WallpaperSiteItem> customSites)
+        {
+            try
+            {
+                Directory.CreateDirectory(SitesDir);
+                var lines = new List<string> { "# LiteWall Custom Wallpaper Websites (Name<TAB>Url)" };
+                foreach (var s in customSites)
+                {
+                    if (s == null || !s.IsCustom || string.IsNullOrWhiteSpace(s.Url)) continue;
+                    lines.Add((s.Name ?? "").Replace('\t', ' ') + "\t" + s.Url.Trim());
+                }
+                File.WriteAllLines(SitesPath, lines);
+            }
+            catch { }
+        }
+
+        public static string NormalizeUrl(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            string s = raw.Trim();
+            if (!s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !s.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                s = "https://" + s;
+            }
+            Uri uri;
+            if (Uri.TryCreate(s, UriKind.Absolute, out uri) &&
+                (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+            {
+                return uri.AbsoluteUri;
+            }
+            return null;
+        }
+
+        public static string GetHostLabel(string url)
+        {
+            try
+            {
+                var uri = new Uri(url);
+                return uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase)
+                    ? uri.Host.Substring(4)
+                    : uri.Host;
+            }
+            catch
+            {
+                return url;
+            }
+        }
+    }
 }

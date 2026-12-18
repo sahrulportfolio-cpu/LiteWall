@@ -59,7 +59,7 @@ namespace LiteWall
         private const string ShowUiEventName = @"Local\LiteWall_ShowUI_Event";
         private const string SingleInstanceMutexName = @"Local\LiteWall_SingleInstance_Mutex";
 
-        private string _lastStatusLabel = "Siap";
+        private string _lastStatusLabel = "Ready";
         private bool _lastIsPlaying = false;
 
         public LiteWallApp(bool startMinimized)
@@ -147,18 +147,18 @@ namespace LiteWall
 
         private void SetupTrayIcon()
         {
-            _trayStatusItem = new WinForms.ToolStripMenuItem("Status: Siap") { Enabled = false };
+            _trayStatusItem = new WinForms.ToolStripMenuItem("Status: Ready") { Enabled = false };
             _trayPauseItem = new WinForms.ToolStripMenuItem("Pause", null, (s, e) => ToggleManualPause());
 
             var menu = new WinForms.ContextMenuStrip();
             menu.Items.Add(_trayStatusItem);
             menu.Items.Add(new WinForms.ToolStripSeparator());
-            menu.Items.Add("Buka Pengaturan...", null, (s, e) => ShowControlPanel());
-            menu.Items.Add("Pilih Video...", null, (s, e) => PickVideoFromTray());
+            menu.Items.Add("Open LiteWall...", null, (s, e) => ShowControlPanel());
+            menu.Items.Add("Choose Video...", null, (s, e) => PickVideoFromTray());
             menu.Items.Add(_trayPauseItem);
             menu.Items.Add(new WinForms.ToolStripSeparator());
             menu.Items.Add("Uninstall LiteWall...", null, (s, e) => RequestUninstall());
-            menu.Items.Add("Keluar", null, (s, e) => RequestExit());
+            menu.Items.Add("Quit", null, (s, e) => RequestExit());
 
             _trayIcon = new WinForms.NotifyIcon
             {
@@ -226,22 +226,22 @@ namespace LiteWall
         private void NotifyMissingMediaPlayer()
         {
             const string msg =
-                "Komponen Windows Media Player (wmp.dll) tidak ditemukan di PC ini.\n\n" +
-                "Hal ini biasanya terjadi di Windows versi N/KN, LTSC, atau Windows yang sudah di-debloat.\n" +
-                "Cara mengatasinya:\n" +
-                "1. Buka Settings -> System -> Optional features (Windows 11) atau Apps -> Optional features (Windows 10).\n" +
-                "2. Klik 'Add an optional feature' lalu pasang 'Windows Media Player Legacy' (atau 'Media Feature Pack' untuk Windows N).\n" +
-                "3. Restart PC lalu jalankan LiteWall kembali.";
+                "Windows Media Player (wmp.dll) was not found on this PC.\n\n" +
+                "This usually happens on Windows N/KN, LTSC, or debloated Windows editions.\n" +
+                "How to fix:\n" +
+                "1. Open Settings -> System -> Optional features (Windows 11) or Apps -> Optional features (Windows 10).\n" +
+                "2. Click 'Add an optional feature' and install 'Windows Media Player Legacy' (or 'Media Feature Pack' on Windows N).\n" +
+                "3. Restart your PC and launch LiteWall again.";
 
             if (!_startMinimized)
             {
-                MessageBox.Show(msg, "LiteWall — Komponen Media Windows Tidak Ditemukan",
+                MessageBox.Show(msg, "LiteWall — Windows Media Component Missing",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             else if (_trayIcon != null)
             {
-                _trayIcon.ShowBalloonTip(5000, "LiteWall — Windows Media Player Tidak Ditemukan",
-                    "Pasang Windows Media Player Legacy / Media Feature Pack di Optional Features Windows.",
+                _trayIcon.ShowBalloonTip(5000, "LiteWall — Windows Media Player Missing",
+                    "Install Windows Media Player Legacy / Media Feature Pack in Windows Optional Features.",
                     WinForms.ToolTipIcon.Warning);
             }
         }
@@ -520,7 +520,7 @@ namespace LiteWall
             if (_sessionLocked)
             {
                 shouldPause = true;
-                reason = "Layar Terkunci";
+                reason = "Screen Locked";
             }
             else if (!_hasActiveVideo && !AnyHostHasMedia())
             {
@@ -564,7 +564,7 @@ namespace LiteWall
                     else
                     {
                         ScheduleHostRecovery();
-                        UpdateStatusUi("Menunggu Desktop...", false);
+                        UpdateStatusUi("Waiting for Desktop...", false);
                         return;
                     }
                 }
@@ -579,12 +579,12 @@ namespace LiteWall
 
             if (!AnyHostHasMedia())
             {
-                statusLabel = _wmpAvailable ? "Belum ada video" : "WMP tidak ditemukan";
+                statusLabel = _wmpAvailable ? "No Video Selected" : "WMP Missing";
                 for (int i = 0; i < _wallpapers.Count; i++) _wallpapers[i].PauseVideo();
             }
             else if (_manualPaused)
             {
-                statusLabel = "Paused (Manual)";
+                statusLabel = "Paused";
                 for (int i = 0; i < _wallpapers.Count; i++) _wallpapers[i].PauseVideo();
             }
             else if (_autoPaused)
@@ -605,7 +605,7 @@ namespace LiteWall
             }
             else
             {
-                statusLabel = "Aktif";
+                statusLabel = "Active";
                 bool allOk = true;
                 for (int i = 0; i < _wallpapers.Count; i++)
                 {
@@ -623,7 +623,7 @@ namespace LiteWall
                     else
                     {
                         ScheduleHostRecovery();
-                        statusLabel = "Menunggu Desktop...";
+                        statusLabel = "Waiting for Desktop...";
                     }
                 }
                 else
@@ -714,7 +714,7 @@ namespace LiteWall
             string srcPath = !string.IsNullOrEmpty(requestedPath) ? requestedPath : _config.VideoPath;
             if (string.IsNullOrEmpty(srcPath) || !File.Exists(srcPath))
             {
-                MessageBox.Show("Pilih video terlebih dahulu sebelum mengoptimalkan.", "LiteWall",
+                MessageBox.Show("Please select a video before optimizing.", "LiteWall",
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
@@ -723,18 +723,18 @@ namespace LiteWall
             if (string.IsNullOrEmpty(ffmpegPath))
             {
                 MessageBox.Show(
-                    "Fitur optimasi otomatis membutuhkan FFmpeg (opsional).\n\n" +
-                    "LiteWall tetap bisa memutar video kamu secara normal tanpa FFmpeg.\n" +
-                    "Jika ingin memakai tombol Optimalkan, pasang FFmpeg lewat Command Prompt/PowerShell:\n\n" +
+                    "Video optimization requires FFmpeg (optional).\n\n" +
+                    "LiteWall plays videos normally without FFmpeg.\n" +
+                    "To enable 1-click optimization, install FFmpeg via PowerShell:\n\n" +
                     "winget install Gyan.FFmpeg\n\n" +
-                    "Atau letakkan file ffmpeg.exe di folder yang sama dengan LiteWall.exe.",
-                    "LiteWall — FFmpeg Tidak Ditemukan",
+                    "Or place ffmpeg.exe in the same folder as LiteWall.exe.",
+                    "LiteWall — FFmpeg Not Found",
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
             _isOptimizing = true;
-            if (_controlPanel != null) _controlPanel.SetOptimizeBusy(true, "⏳ Mengoptimalkan...");
+            if (_controlPanel != null) _controlPanel.SetOptimizeBusy(true, "Optimizing...");
 
             bool stripAudio = _config.IsMuted;
             Rectangle targetBounds = (_config.MonitorMode == MultiMonitorMode.Span && _monitors.Length > 1)
@@ -789,8 +789,8 @@ namespace LiteWall
                         }
                         if (_trayIcon != null)
                         {
-                            _trayIcon.ShowBalloonTip(3000, "LiteWall — Video Dioptimalkan",
-                                "Berhasil dibuat versi " + targetW + "x" + targetH + " 30fps (lebih hemat GPU & VRAM).",
+                            _trayIcon.ShowBalloonTip(3000, "LiteWall — Video Optimized",
+                                "Created " + targetW + "x" + targetH + " 30fps copy for lower GPU & VRAM usage.",
                                 WinForms.ToolTipIcon.Info);
                         }
                     }));
@@ -802,7 +802,7 @@ namespace LiteWall
                         _isOptimizing = false;
                         if (_controlPanel != null) _controlPanel.SetOptimizeBusy(false);
                         MessageBox.Show(
-                            "Gagal mengoptimalkan video. Pastikan ffmpeg terpasang di PATH.\n\nDetail: " + ex.Message,
+                            "Failed to optimize video. Make sure ffmpeg is installed in PATH.\n\nDetails: " + ex.Message,
                             "LiteWall", MessageBoxButton.OK, MessageBoxImage.Warning);
                     }));
                 }
@@ -813,7 +813,7 @@ namespace LiteWall
         {
             var dlg = new OpenFileDialog
             {
-                Title = "Pilih Video untuk Live Wallpaper",
+                Title = "Select Video for Live Wallpaper",
                 Filter = "Video Files (*.mp4;*.wmv;*.mov;*.avi;*.mkv;*.m4v)|*.mp4;*.wmv;*.mov;*.avi;*.mkv;*.m4v|All Files (*.*)|*.*"
             };
             if (dlg.ShowDialog() == true)
@@ -846,7 +846,7 @@ namespace LiteWall
                     }
                 };
                 _controlPanel.UpdateStatus(_lastStatusLabel, _lastIsPlaying, _autoPaused && !_manualPaused, _manualPaused);
-                if (_isOptimizing) _controlPanel.SetOptimizeBusy(true, "Mengoptimalkan...");
+                if (_isOptimizing) _controlPanel.SetOptimizeBusy(true, "Optimizing...");
                 _controlPanel.Show();
                 _controlPanel.Activate();
                 _controlPanel.Topmost = true;
@@ -879,7 +879,7 @@ namespace LiteWall
             _hasActiveVideo = false;
             if (_trayIcon != null)
             {
-                _trayIcon.ShowBalloonTip(3500, "LiteWall — Gagal Memutar Video", message, WinForms.ToolTipIcon.Warning);
+                _trayIcon.ShowBalloonTip(3500, "LiteWall — Playback Error", message, WinForms.ToolTipIcon.Warning);
             }
             EvaluatePlaybackState();
         }
@@ -887,13 +887,13 @@ namespace LiteWall
         private void RequestUninstall()
         {
             var confirm = MessageBox.Show(
-                "Yakin ingin meng-uninstall LiteWall?\n\n" +
-                "Tindakan ini akan membersihkan:\n" +
-                "• Autorun dari Windows Startup\n" +
-                "• Pengaturan & cache video (%AppData%\\LiteWall)\n" +
-                "• Shortcut LiteWall di Desktop (jika ada)\n" +
-                "• File LiteWall.exe ini sendiri\n\n" +
-                "Video asli milikmu di Downloads/folder lain TIDAK akan dihapus.",
+                "Are you sure you want to uninstall LiteWall?\n\n" +
+                "This will cleanly remove:\n" +
+                "• Windows Startup autorun entry\n" +
+                "• Settings & cache (%AppData%\\LiteWall)\n" +
+                "• Desktop shortcut (if present)\n" +
+                "• LiteWall.exe itself\n\n" +
+                "Your original video files will NOT be deleted.",
                 "Uninstall LiteWall",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning,
@@ -955,7 +955,7 @@ namespace LiteWall
             catch { }
 
             MessageBox.Show(
-                "LiteWall berhasil di-uninstall dengan bersih.\nWallpaper desktop statis kamu sudah dikembalikan.",
+                "LiteWall has been cleanly uninstalled.\nYour static desktop wallpaper has been restored.",
                 "LiteWall Uninstalled",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
@@ -1063,8 +1063,8 @@ namespace LiteWall
             {
                 string detail = ex != null ? ex.Message : "Unknown error";
                 MessageBox.Show(
-                    "LiteWall mengalami error tak terduga:\n\n" + detail + "\n\n" +
-                    "Detail lengkap telah disimpan ke:\n" + logPath,
+                    "LiteWall encountered an unexpected error:\n\n" + detail + "\n\n" +
+                    "Full diagnostics saved to:\n" + logPath,
                     "LiteWall — Error",
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
@@ -1128,7 +1128,7 @@ namespace LiteWall
                         catch
                         {
                             MessageBox.Show(
-                                "LiteWall sudah berjalan di System Tray (cek ikon panah ^ di pojok kanan bawah taskbar).",
+                                "LiteWall is already running in the System Tray (check the ^ icon on the bottom-right taskbar).",
                                 "LiteWall",
                                 MessageBoxButton.OK,
                                 MessageBoxImage.Information);
