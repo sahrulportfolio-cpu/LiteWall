@@ -30,6 +30,7 @@ namespace LiteWall
         private MultiMonitorMode _activeMonitorMode = MultiMonitorMode.PrimaryOnly;
         private DesktopRenderMode _activeRenderMode = DesktopRenderMode.Auto;
         private ControlPanelWindow _controlPanel; // Lazy-loaded & destroyed on close to save RAM
+        private OptimizeProgressDialog _optimizeDialog;
         private WinForms.NotifyIcon _trayIcon;
         private WinForms.ToolStripMenuItem _trayStatusItem;
         private WinForms.ToolStripMenuItem _trayPauseItem;
@@ -737,15 +738,38 @@ namespace LiteWall
                 return;
             }
 
-            _isOptimizing = true;
-            if (_controlPanel != null) _controlPanel.SetOptimizeBusy(true, "Optimizing...");
-
             bool stripAudio = _config.IsMuted;
             Rectangle targetBounds = (_config.MonitorMode == MultiMonitorMode.Span && _monitors.Length > 1)
                 ? Win32Interop.GetCombinedBounds(_monitors)
                 : WinForms.Screen.PrimaryScreen.Bounds;
             int targetW = targetBounds.Width;
             int targetH = targetBounds.Height;
+            string targetHeightLabel = targetH + "p";
+
+            int srcW, srcH;
+            if (Win32Interop.TryGetVideoResolution(srcPath, out srcW, out srcH) &&
+                srcW > 0 && srcH > 0 && srcW <= targetW && srcH <= targetH)
+            {
+                MessageBox.Show(
+                    "This video is already " + srcW + "×" + srcH + " (matches or is below your " + targetHeightLabel + " monitor).\nNo optimization needed.",
+                    "LiteWall — Already Optimized",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            _isOptimizing = true;
+            if (_controlPanel != null) _controlPanel.SetOptimizeBusy(true, "Optimizing...");
+
+            // Show live progress popup
+            if (_optimizeDialog != null)
+            {
+                _optimizeDialog.ForceClose();
+                _optimizeDialog = null;
+            }
+            var dlg = new OptimizeProgressDialog(_controlPanel, Path.GetFileName(srcPath), targetHeightLabel);
+            dlg.Closed += (s, e) => { if (_optimizeDialog == dlg) _optimizeDialog = null; };
+            _optimizeDialog = dlg;
+            dlg.Show();
 
             ThreadPool.QueueUserWorkItem(_ =>
             {
@@ -757,12 +781,16 @@ namespace LiteWall
                     Directory.CreateDirectory(outDir);
 
                     string baseName = Path.GetFileNameWithoutExtension(srcPath);
+                    baseName = System.Text.RegularExpressions.Regex.Replace(
+                        baseName, @"_\d{3,5}x\d{3,5}_\d+fps$", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                     string outPath = Path.Combine(outDir, baseName + "_" + targetW + "x" + targetH + "_30fps.mp4");
+                    bool sameTargetFile = string.Equals(Path.GetFullPath(srcPath), Path.GetFullPath(outPath), StringComparison.OrdinalIgnoreCase);
+                    string workPath = sameTargetFile ? (outPath + ".tmp.mp4") : outPath;
 
                     string audioArgs = stripAudio ? "-an" : "-c:a aac -b:a 128k";
                     string vf = string.Format("scale={0}:{1}:force_original_aspect_ratio=increase,crop={0}:{1},fps=30,format=yuv420p", targetW, targetH);
-                    string args = string.Format("-y -i \"{0}\" -vf \"{1}\" -c:v libx264 -preset veryfast -crf 21 -movflags +faststart {2} \"{3}\"",
-                        srcPath, vf, audioArgs, outPath);
+                    string args = string.Format("-y -i \"{0}\" -vf \"{1}\" -c:v libx264 -preset veryfast -crf 21 -movflags +faststart {2} -progress pipe:1 -nostats \"{3}\"",
+                        srcPath, vf, audioArgs, workPath);
 
                     var psi = new ProcessStartInfo
                     {
@@ -774,22 +802,146 @@ namespace LiteWall
                         RedirectStandardOutput = true
                     };
 
+                    double totalDurationSec = 0.0;
+                    var durRegex = new System.Text.RegularExpressions.Regex(@"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)");
+                    var lastErrLines = new Queue<string>();
+                    object errLock = new object();
+
                     using (var proc = Process.Start(psi))
                     {
-                        proc.StandardError.ReadToEnd();
+                        proc.ErrorDataReceived += (s, ev) =>
+                        {
+                            if (string.IsNullOrEmpty(ev.Data)) return;
+                            if (totalDurationSec <= 0.0)
+                            {
+                                var m = durRegex.Match(ev.Data);
+                                if (m.Success)
+                                {
+                                    int h, min;
+                                    double sec;
+                                    if (int.TryParse(m.Groups[1].Value, out h) &&
+                                        int.TryParse(m.Groups[2].Value, out min) &&
+                                        double.TryParse(m.Groups[3].Value, System.Globalization.NumberStyles.Float,
+                                            System.Globalization.CultureInfo.InvariantCulture, out sec))
+                                    {
+                                        totalDurationSec = h * 3600.0 + min * 60.0 + sec;
+                                    }
+                                }
+                            }
+                            lock (errLock)
+                            {
+                                lastErrLines.Enqueue(ev.Data);
+                                if (lastErrLines.Count > 8) lastErrLines.Dequeue();
+                            }
+                        };
+                        proc.BeginErrorReadLine();
+
+                        DateTime lastUiPush = DateTime.MinValue;
+                        double lastPct = -1.0;
+                        double fallbackPct = 2.0;
+                        string line;
+                        while ((line = proc.StandardOutput.ReadLine()) != null)
+                        {
+                            double curSec = -1.0;
+                            if (line.StartsWith("out_time_us=", StringComparison.OrdinalIgnoreCase))
+                            {
+                                long us;
+                                if (long.TryParse(line.Substring(12).Trim(), out us) && us >= 0)
+                                    curSec = us / 1000000.0;
+                            }
+                            else if (line.StartsWith("out_time=", StringComparison.OrdinalIgnoreCase))
+                            {
+                                TimeSpan ts;
+                                if (TimeSpan.TryParse(line.Substring(9).Trim(), out ts) && ts.TotalSeconds >= 0)
+                                    curSec = ts.TotalSeconds;
+                            }
+
+                            if (curSec >= 0.0)
+                            {
+                                double pct;
+                                string statusMsg;
+                                if (totalDurationSec > 0.0)
+                                {
+                                    pct = Math.Max(0.0, Math.Min(99.0, (curSec / totalDurationSec) * 100.0));
+                                    var curTs = TimeSpan.FromSeconds(curSec);
+                                    var totTs = TimeSpan.FromSeconds(totalDurationSec);
+                                    statusMsg = string.Format("Encoding {0}×{1} 30fps • {2:mm\\:ss} / {3:mm\\:ss}",
+                                        targetW, targetH, curTs, totTs);
+                                }
+                                else
+                                {
+                                    fallbackPct = Math.Min(95.0, fallbackPct + 1.5);
+                                    pct = fallbackPct;
+                                    statusMsg = string.Format("Encoding {0}×{1} 30fps...", targetW, targetH);
+                                }
+
+                                DateTime now = DateTime.UtcNow;
+                                if ((now - lastUiPush).TotalMilliseconds >= 80.0 || Math.Abs(pct - lastPct) >= 1.0)
+                                {
+                                    lastUiPush = now;
+                                    lastPct = pct;
+                                    double pCopy = pct;
+                                    string sCopy = statusMsg;
+                                    Dispatcher.BeginInvoke(new Action(() =>
+                                    {
+                                        if (_optimizeDialog != null)
+                                            _optimizeDialog.UpdateProgress(pCopy, sCopy);
+                                    }));
+                                }
+                            }
+                        }
+
                         proc.WaitForExit();
-                        if (proc.ExitCode != 0 || !File.Exists(outPath))
-                            throw new Exception("ffmpeg gagal mengonversi video (exit code " + proc.ExitCode + ").");
+                        if (proc.ExitCode != 0 || !File.Exists(workPath))
+                        {
+                            string tail = "";
+                            lock (errLock) { tail = string.Join(" | ", lastErrLines.ToArray()); }
+                            throw new Exception("FFmpeg failed to convert video (exit code " + proc.ExitCode + "). " + tail);
+                        }
+                    }
+
+                    if (sameTargetFile)
+                    {
+                        try
+                        {
+                            if (File.Exists(outPath)) File.Delete(outPath);
+                            File.Move(workPath, outPath);
+                        }
+                        catch
+                        {
+                            outPath = workPath;
+                        }
                     }
 
                     Dispatcher.BeginInvoke(new Action(() =>
                     {
                         _isOptimizing = false;
+                        // Replace original library entry in-place so the optimized video stays a single item (no duplicates)
+                        LibraryManager.ReplacePath(_library, srcPath, outPath);
                         OnVideoSelected(outPath);
+
+                        // Clean up old redundant optimized file if srcPath was already inside LiteWall\optimized
+                        try
+                        {
+                            if (!sameTargetFile &&
+                                srcPath.StartsWith(outDir, StringComparison.OrdinalIgnoreCase) &&
+                                File.Exists(srcPath))
+                            {
+                                File.Delete(srcPath);
+                            }
+                        }
+                        catch { }
+
                         if (_controlPanel != null)
                         {
+                            _controlPanel.SelectVideoInInspector(outPath);
                             _controlPanel.SyncFromConfig();
                             _controlPanel.SetOptimizeBusy(false);
+                        }
+                        if (_optimizeDialog != null)
+                        {
+                            _optimizeDialog.CompleteAndAutoClose(
+                                "Done! " + targetW + "×" + targetH + " 30fps wallpaper applied.", 650);
                         }
                         if (_trayIcon != null)
                         {
@@ -804,6 +956,11 @@ namespace LiteWall
                     Dispatcher.BeginInvoke(new Action(() =>
                     {
                         _isOptimizing = false;
+                        if (_optimizeDialog != null)
+                        {
+                            _optimizeDialog.ForceClose();
+                            _optimizeDialog = null;
+                        }
                         if (_controlPanel != null) _controlPanel.SetOptimizeBusy(false);
                         MessageBox.Show(
                             "Failed to optimize video. Make sure ffmpeg is installed in PATH.\n\nDetails: " + ex.Message,
@@ -938,6 +1095,11 @@ namespace LiteWall
                     _trayIcon.Visible = false;
                     _trayIcon.Dispose();
                     _trayIcon = null;
+                }
+                if (_optimizeDialog != null)
+                {
+                    _optimizeDialog.ForceClose();
+                    _optimizeDialog = null;
                 }
                 if (_controlPanel != null)
                 {

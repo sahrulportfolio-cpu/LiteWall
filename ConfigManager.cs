@@ -386,6 +386,72 @@ namespace LiteWall
             Save(items);
             return item;
         }
+
+        public static LibraryItem ReplacePath(List<LibraryItem> items, string oldPath, string newPath)
+        {
+            if (items == null || string.IsNullOrWhiteSpace(newPath) || !File.Exists(newPath))
+                return null;
+
+            string fullNew = Path.GetFullPath(newPath);
+            string fullOld = string.IsNullOrWhiteSpace(oldPath) ? "" : Path.GetFullPath(oldPath);
+
+            int oldIdx = -1;
+            int existingNewIdx = -1;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i] == null || string.IsNullOrWhiteSpace(items[i].FilePath)) continue;
+                if (!string.IsNullOrEmpty(fullOld) &&
+                    string.Equals(items[i].FilePath, fullOld, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (oldIdx < 0) oldIdx = i;
+                }
+                if (string.Equals(items[i].FilePath, fullNew, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (existingNewIdx < 0) existingNewIdx = i;
+                }
+            }
+
+            LibraryItem kept;
+            if (oldIdx >= 0)
+            {
+                kept = items[oldIdx];
+                if (existingNewIdx >= 0 && existingNewIdx != oldIdx)
+                {
+                    kept.IsFavorite = kept.IsFavorite || items[existingNewIdx].IsFavorite;
+                }
+                kept.FilePath = fullNew;
+            }
+            else if (existingNewIdx >= 0)
+            {
+                kept = items[existingNewIdx];
+            }
+            else
+            {
+                kept = new LibraryItem
+                {
+                    FilePath = fullNew,
+                    IsFavorite = false,
+                    AddedUtc = DateTime.UtcNow
+                };
+                items.Insert(0, kept);
+            }
+
+            // Remove any duplicate entries pointing to oldPath or newPath
+            for (int i = items.Count - 1; i >= 0; i--)
+            {
+                if (ReferenceEquals(items[i], kept)) continue;
+                if (items[i] == null || string.IsNullOrWhiteSpace(items[i].FilePath)) continue;
+                if (string.Equals(items[i].FilePath, fullNew, StringComparison.OrdinalIgnoreCase) ||
+                    (!string.IsNullOrEmpty(fullOld) &&
+                     string.Equals(items[i].FilePath, fullOld, StringComparison.OrdinalIgnoreCase)))
+                {
+                    items.RemoveAt(i);
+                }
+            }
+
+            Save(items);
+            return kept;
+        }
     }
 
     public class WallpaperSiteItem

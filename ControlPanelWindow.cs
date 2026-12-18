@@ -43,6 +43,8 @@ namespace LiteWall
 
         private readonly Dictionary<string, BitmapSource> _thumbCache =
             new Dictionary<string, BitmapSource>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, int[]> _videoResCache =
+            new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
 
         private NavPage _currentPage = NavPage.Library;
         private LibraryItem _selectedItem;
@@ -118,6 +120,7 @@ namespace LiteWall
         private readonly Button _deleteBtn;
         private readonly Button _favBtn;
         private readonly Button _optimizeCircleBtn;
+        private readonly TextBlock _optimizeHintText;
         private readonly TextBlock _inspectorDesc;
         private readonly StackPanel _inspectorTagsPanel;
         private readonly TextBlock _metaStatusText;
@@ -254,7 +257,7 @@ namespace LiteWall
                 Foreground = ShadcnUi.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            var verBadge = ShadcnUi.CreateBadge("v2.5.1", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
+            var verBadge = ShadcnUi.CreateBadge("v2.5.2", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
             verBadge.Margin = new Thickness(8, 0, 0, 0);
             verBadge.VerticalAlignment = VerticalAlignment.Center;
             brandStack.Children.Add(verBadge);
@@ -516,6 +519,7 @@ namespace LiteWall
                 out _deleteBtn,
                 out _favBtn,
                 out _optimizeCircleBtn,
+                out _optimizeHintText,
                 out _inspectorDesc,
                 out _inspectorTagsPanel,
                 out _metaStatusText,
@@ -1597,6 +1601,7 @@ namespace LiteWall
             out Button delBtn,
             out Button favBtn,
             out Button optBtn,
+            out TextBlock optHintText,
             out TextBlock descText,
             out StackPanel tagsPanel,
             out TextBlock metaStatus,
@@ -1679,10 +1684,9 @@ namespace LiteWall
             };
             stack.Children.Add(subtitleText);
 
-            // Action row: [ Set Wallpaper ] [ Delete ] [ Favorite ] [ Optimize ]
-            var actionRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            // Action row: [ Set Wallpaper ] [ Delete ] [ Favorite ]
+            var actionRow = new Grid { Margin = new Thickness(0, 0, 0, 8) };
             actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -1700,19 +1704,39 @@ namespace LiteWall
             actionRow.Children.Add(delBtn);
 
             favBtn = ShadcnUi.CreateIconOnlyButton("star", ShadcnUi.Elevated, ShadcnUi.TextPrimary, ShadcnUi.MutedBg, ShadcnUi.Border, 36, 9, 15);
-            favBtn.Margin = new Thickness(0, 0, 6, 0);
             favBtn.ToolTip = "Toggle Favorite";
             favBtn.Click += (s, e) => ToggleSelectedFavorite();
             Grid.SetColumn(favBtn, 2);
             actionRow.Children.Add(favBtn);
 
-            optBtn = ShadcnUi.CreateIconOnlyButton("zap", ShadcnUi.Elevated, ShadcnUi.Accent, ShadcnUi.AccentSoft, ShadcnUi.Border, 36, 9, 15);
-            optBtn.ToolTip = "Optimize to screen resolution 30fps (FFmpeg)";
-            optBtn.Click += (s, e) => OptimizeSelectedVideo();
-            Grid.SetColumn(optBtn, 3);
-            actionRow.Children.Add(optBtn);
-
             stack.Children.Add(actionRow);
+
+            int monW, monH;
+            string monHeightLabel = GetPrimaryResolutionLabel(out monW, out monH);
+
+            optBtn = ShadcnUi.CreateButton(
+                "Optimize to " + monHeightLabel,
+                "zap",
+                ShadcnUi.AccentSoft,
+                ShadcnUi.Accent,
+                ShadcnUi.Hex("#2D214A"),
+                ShadcnUi.AccentBorder,
+                34, 9, 14);
+            optBtn.ToolTip = "Your monitor is " + monHeightLabel + " (" + monW + "×" + monH + ") — optimizing downscales the video to reduce GPU & VRAM load.";
+            optBtn.Click += (s, e) => OptimizeSelectedVideo();
+            stack.Children.Add(optBtn);
+
+            optHintText = new TextBlock
+            {
+                Text = "Your monitor is " + monHeightLabel + " (" + monW + "×" + monH + ") — optimizing downscales the video to reduce GPU & VRAM load.",
+                FontSize = 10.5,
+                Foreground = ShadcnUi.TextSecondary,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                LineHeight = 15,
+                Margin = new Thickness(2, 6, 2, 10)
+            };
+            stack.Children.Add(optHintText);
 
             descText = new TextBlock
             {
@@ -1721,7 +1745,7 @@ namespace LiteWall
                 Foreground = ShadcnUi.TextMuted,
                 TextAlignment = TextAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(2, 0, 2, 14)
+                Margin = new Thickness(2, 0, 2, 12)
             };
             stack.Children.Add(descText);
 
@@ -2320,14 +2344,14 @@ namespace LiteWall
                 _setWallpaperBtn.IsEnabled = false;
                 _deleteBtn.IsEnabled = false;
                 _favBtn.IsEnabled = false;
-                _optimizeCircleBtn.IsEnabled = false;
+                UpdateOptimizeButtonState();
                 return;
             }
 
             _setWallpaperBtn.IsEnabled = true;
             _deleteBtn.IsEnabled = true;
             _favBtn.IsEnabled = true;
-            _optimizeCircleBtn.IsEnabled = !_isOptimizeBusy;
+            UpdateOptimizeButtonState();
 
             bool isActive = IsCurrentlyActive(_selectedItem.FilePath);
             _inspectorTitle.Text = _selectedItem.DisplayTitle;
@@ -2485,12 +2509,116 @@ namespace LiteWall
             finally { _isUpdatingUi = false; }
         }
 
+        private static string GetPrimaryResolutionLabel(out int width, out int height)
+        {
+            width = 1920;
+            height = 1080;
+            try
+            {
+                var bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                if (bounds.Width > 0 && bounds.Height > 0)
+                {
+                    width = bounds.Width;
+                    height = bounds.Height;
+                }
+            }
+            catch { }
+            return height + "p";
+        }
+
+        private bool IsVideoAlreadyOptimized(string filePath, int targetW, int targetH)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+                return false;
+
+            int[] dims;
+            if (!_videoResCache.TryGetValue(filePath, out dims))
+            {
+                int w, h;
+                if (Win32Interop.TryGetVideoResolution(filePath, out w, out h) && w > 0 && h > 0)
+                {
+                    dims = new[] { w, h };
+                    _videoResCache[filePath] = dims;
+                }
+            }
+
+            if (dims != null && dims.Length == 2 && dims[0] > 0 && dims[1] > 0)
+            {
+                return dims[0] <= targetW && dims[1] <= targetH;
+            }
+
+            string optDir = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "LiteWall", "optimized");
+            if (filePath.StartsWith(optDir, StringComparison.OrdinalIgnoreCase) &&
+                filePath.IndexOf("_" + targetW + "x" + targetH + "_", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+
+            return false;
+        }
+
+        private void UpdateOptimizeButtonState(string busyLabel = null)
+        {
+            int monW, monH;
+            string monHeightLabel = GetPrimaryResolutionLabel(out monW, out monH);
+
+            if (_selectedItem == null)
+            {
+                _optimizeCircleBtn.IsEnabled = false;
+                _optimizeCircleBtn.Opacity = 0.55;
+                SetButtonContent(_optimizeCircleBtn, "Optimize to " + monHeightLabel, "zap", ShadcnUi.Accent);
+                _optimizeHintText.Text = "Your monitor is " + monHeightLabel + " (" + monW + "×" + monH + ") — optimizing downscales the video to reduce GPU & VRAM load.";
+                return;
+            }
+
+            if (_isOptimizeBusy)
+            {
+                _optimizeCircleBtn.IsEnabled = false;
+                _optimizeCircleBtn.Opacity = 0.7;
+                SetButtonContent(_optimizeCircleBtn, busyLabel ?? "Optimizing...", "zap", ShadcnUi.Accent);
+                return;
+            }
+
+            if (IsVideoAlreadyOptimized(_selectedItem.FilePath, monW, monH))
+            {
+                _optimizeCircleBtn.IsEnabled = false;
+                _optimizeCircleBtn.Opacity = 0.55;
+                SetButtonContent(_optimizeCircleBtn, "Already Optimized (" + monHeightLabel + ")", "check", ShadcnUi.Success);
+                _optimizeCircleBtn.ToolTip = "This video is already " + monHeightLabel + " or lower — no optimization needed.";
+                _optimizeHintText.Text = "This video is already " + monHeightLabel + " or lower — already optimal for your " + monHeightLabel + " monitor.";
+            }
+            else
+            {
+                _optimizeCircleBtn.IsEnabled = true;
+                _optimizeCircleBtn.Opacity = 1.0;
+                SetButtonContent(_optimizeCircleBtn, "Optimize to " + monHeightLabel, "zap", ShadcnUi.Accent);
+                _optimizeCircleBtn.ToolTip = "Your monitor is " + monHeightLabel + " (" + monW + "×" + monH + ") — optimizing downscales the video to reduce GPU & VRAM load.";
+                _optimizeHintText.Text = "Your monitor is " + monHeightLabel + " (" + monW + "×" + monH + ") — optimizing downscales the video to reduce GPU & VRAM load.";
+            }
+        }
+
+        public void SelectVideoInInspector(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath)) return;
+            string full = System.IO.Path.GetFullPath(filePath);
+            _videoResCache.Remove(full);
+            var match = _library.FirstOrDefault(i => i != null && string.Equals(i.FilePath, full, StringComparison.OrdinalIgnoreCase));
+            if (match != null)
+            {
+                _selectedItem = match;
+            }
+        }
+
         public void SetOptimizeBusy(bool busy, string label = null)
         {
             _isOptimizeBusy = busy;
-            _optimizeCircleBtn.IsEnabled = !busy && _selectedItem != null;
+            UpdateOptimizeButtonState(label);
+            int monW, monH;
+            string monHeightLabel = GetPrimaryResolutionLabel(out monW, out monH);
             _settingsOptimizeBtn.IsEnabled = !busy;
-            SetButtonContent(_settingsOptimizeBtn, label ?? (busy ? "Optimizing..." : "Optimize Active Video (30fps)"), "zap", ShadcnUi.TextPrimary);
+            SetButtonContent(_settingsOptimizeBtn, label ?? (busy ? "Optimizing..." : ("Optimize Active Video (" + monHeightLabel + " 30fps)")), "zap", ShadcnUi.TextPrimary);
         }
 
         public void UpdateStatus(string text, bool isPlaying, bool isAutoPaused, bool isManualPaused)
@@ -3084,6 +3212,191 @@ namespace LiteWall
             }
             catch { }
             return null;
+        }
+    }
+
+    public class OptimizeProgressDialog : Window
+    {
+        private readonly TextBlock _percentText;
+        private readonly TextBlock _statusText;
+        private readonly Border _barTrack;
+        private readonly Border _barFill;
+        private double _currentPercent = 0.0;
+        private bool _allowClose = false;
+
+        public OptimizeProgressDialog(Window owner, string fileName, string targetLabel)
+        {
+            Title = "Optimizing Video";
+            Width = 420;
+            SizeToContent = SizeToContent.Height;
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            Background = ShadcnUi.Card;
+            Foreground = ShadcnUi.TextPrimary;
+            FontFamily = ShadcnUi.GetAppFontFamily();
+
+            if (owner != null && owner.IsVisible)
+            {
+                Owner = owner;
+                WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            }
+            else
+            {
+                WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            }
+
+            var outer = new Border
+            {
+                Background = ShadcnUi.Card,
+                BorderBrush = ShadcnUi.BorderHover,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(20)
+            };
+
+            var root = new StackPanel();
+
+            var header = new Grid();
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var iconBadge = new Border
+            {
+                Width = 34,
+                Height = 34,
+                CornerRadius = new CornerRadius(9),
+                Background = ShadcnUi.AccentSoft,
+                BorderBrush = ShadcnUi.AccentBorder,
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 0, 12, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = LucideIcons.Create("zap", 16, ShadcnUi.Accent)
+            };
+            Grid.SetColumn(iconBadge, 0);
+            header.Children.Add(iconBadge);
+
+            var titleStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            titleStack.Children.Add(new TextBlock
+            {
+                Text = "Optimizing to " + targetLabel + "...",
+                FontSize = 15,
+                FontWeight = FontWeights.Bold,
+                Foreground = ShadcnUi.TextPrimary
+            });
+            titleStack.Children.Add(new TextBlock
+            {
+                Text = fileName ?? "Video",
+                FontSize = 11.5,
+                Foreground = ShadcnUi.TextSecondary,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 2, 10, 0)
+            });
+            Grid.SetColumn(titleStack, 1);
+            header.Children.Add(titleStack);
+
+            _percentText = new TextBlock
+            {
+                Text = "0%",
+                FontSize = 18,
+                FontWeight = FontWeights.Bold,
+                Foreground = ShadcnUi.Accent,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(_percentText, 2);
+            header.Children.Add(_percentText);
+
+            root.Children.Add(header);
+
+            _barTrack = new Border
+            {
+                Height = 10,
+                CornerRadius = new CornerRadius(5),
+                Background = ShadcnUi.Elevated,
+                BorderBrush = ShadcnUi.Border,
+                BorderThickness = new Thickness(1),
+                Margin = new Thickness(0, 16, 0, 10),
+                ClipToBounds = true
+            };
+
+            _barFill = new Border
+            {
+                Width = 0,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                CornerRadius = new CornerRadius(4),
+                Background = ShadcnUi.Accent
+            };
+            _barTrack.Child = _barFill;
+            _barTrack.SizeChanged += (s, e) => RefreshBarWidth();
+            root.Children.Add(_barTrack);
+
+            _statusText = new TextBlock
+            {
+                Text = "Preparing FFmpeg encoder...",
+                FontSize = 11.5,
+                Foreground = ShadcnUi.TextSecondary,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            root.Children.Add(_statusText);
+
+            outer.Child = root;
+            Content = outer;
+        }
+
+        protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+        {
+            if (!_allowClose)
+            {
+                e.Cancel = true;
+                return;
+            }
+            base.OnClosing(e);
+        }
+
+        private void RefreshBarWidth()
+        {
+            double trackW = Math.Max(0.0, _barTrack.ActualWidth - 2.0);
+            _barFill.Width = trackW * (_currentPercent / 100.0);
+        }
+
+        public void UpdateProgress(double percent, string statusText = null)
+        {
+            _currentPercent = Math.Max(0.0, Math.Min(100.0, percent));
+            _percentText.Text = ((int)Math.Round(_currentPercent)).ToString(CultureInfo.InvariantCulture) + "%";
+            RefreshBarWidth();
+            if (!string.IsNullOrEmpty(statusText))
+            {
+                _statusText.Text = statusText;
+            }
+        }
+
+        public void CompleteAndAutoClose(string doneMessage = null, int delayMs = 600)
+        {
+            _currentPercent = 100.0;
+            _percentText.Text = "100%";
+            _percentText.Foreground = ShadcnUi.Success;
+            _barFill.Background = ShadcnUi.Success;
+            RefreshBarWidth();
+            _statusText.Text = string.IsNullOrEmpty(doneMessage) ? "Optimization complete!" : doneMessage;
+            _statusText.Foreground = ShadcnUi.Success;
+
+            var timer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(Math.Max(200, delayMs))
+            };
+            timer.Tick += (s, e) =>
+            {
+                timer.Stop();
+                ForceClose();
+            };
+            timer.Start();
+        }
+
+        public void ForceClose()
+        {
+            _allowClose = true;
+            try { Close(); } catch { }
         }
     }
 }

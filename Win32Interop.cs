@@ -259,6 +259,124 @@ namespace LiteWall
             }
         }
 
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        private struct PROPERTYKEY
+        {
+            public Guid fmtid;
+            public uint pid;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROPVARIANT
+        {
+            public ushort vt;
+            public ushort wReserved1;
+            public ushort wReserved2;
+            public ushort wReserved3;
+            public uint uintVal;
+            public uint pad1;
+            public IntPtr pad2;
+        }
+
+        [ComImport]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        [Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99")]
+        private interface IPropertyStore
+        {
+            [PreserveSig]
+            int GetCount(out uint cProps);
+            [PreserveSig]
+            int GetAt(uint iProp, out PROPERTYKEY pkey);
+            [PreserveSig]
+            int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+        private static extern int SHGetPropertyStoreFromParsingName(
+            [MarshalAs(UnmanagedType.LPWStr)] string pszPath,
+            IntPtr pbc,
+            int flags,
+            ref Guid riid,
+            [MarshalAs(UnmanagedType.Interface)] out IPropertyStore ppv);
+
+        [DllImport("ole32.dll")]
+        private static extern int PropVariantClear(ref PROPVARIANT pvar);
+
+        private static readonly Guid FMTID_Video = new Guid("64440491-4C8B-11D1-8B70-080036B11A03");
+        private static readonly System.Text.RegularExpressions.Regex OptimizedDimRegex =
+            new System.Text.RegularExpressions.Regex(@"_(\d{3,5})x(\d{3,5})_\d+fps", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// Reads native video frame width &amp; height via Windows Shell Property Store (no FFmpeg needed).
+        /// </summary>
+        public static bool TryGetVideoResolution(string filePath, out int width, out int height)
+        {
+            width = 0;
+            height = 0;
+            if (string.IsNullOrWhiteSpace(filePath) || !System.IO.File.Exists(filePath))
+                return false;
+
+            IPropertyStore store = null;
+            try
+            {
+                Guid iid = new Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99");
+                int hr = SHGetPropertyStoreFromParsingName(filePath, IntPtr.Zero, 0, ref iid, out store);
+                if (hr == 0 && store != null)
+                {
+                    var keyW = new PROPERTYKEY { fmtid = FMTID_Video, pid = 3 }; // System.Video.FrameWidth
+                    var keyH = new PROPERTYKEY { fmtid = FMTID_Video, pid = 4 }; // System.Video.FrameHeight
+
+                    PROPVARIANT pvW;
+                    if (store.GetValue(ref keyW, out pvW) == 0)
+                    {
+                        try
+                        {
+                            if (pvW.vt == 19 || pvW.vt == 3) width = (int)pvW.uintVal;
+                        }
+                        finally { PropVariantClear(ref pvW); }
+                    }
+
+                    PROPVARIANT pvH;
+                    if (store.GetValue(ref keyH, out pvH) == 0)
+                    {
+                        try
+                        {
+                            if (pvH.vt == 19 || pvH.vt == 3) height = (int)pvH.uintVal;
+                        }
+                        finally { PropVariantClear(ref pvH); }
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                if (store != null)
+                {
+                    try { Marshal.ReleaseComObject(store); } catch { }
+                }
+            }
+
+            if (width > 0 && height > 0)
+                return true;
+
+            // Fallback: check _WxH_30fps naming convention from LiteWall optimizer
+            try
+            {
+                string name = System.IO.Path.GetFileNameWithoutExtension(filePath) ?? "";
+                var m = OptimizedDimRegex.Match(name);
+                if (m.Success &&
+                    int.TryParse(m.Groups[1].Value, out width) &&
+                    int.TryParse(m.Groups[2].Value, out height) &&
+                    width > 0 && height > 0)
+                {
+                    return true;
+                }
+            }
+            catch { }
+
+            return false;
+        }
+
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
 
