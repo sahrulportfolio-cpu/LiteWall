@@ -402,6 +402,46 @@ namespace LiteWall
             return GetDesktopHost(out isRaised);
         }
 
+        public static bool IsRaisedDesktopActive()
+        {
+            try
+            {
+                IntPtr progman = FindWindow("Progman", null);
+                if (progman == IntPtr.Zero) return false;
+                bool isRaised;
+                IntPtr host = GetDesktopHost(out isRaised);
+                return isRaised || host == progman;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool IsDesktopIconsVisible()
+        {
+            try
+            {
+                IntPtr progman = FindWindow("Progman", null);
+                if (progman == IntPtr.Zero) return false;
+                IntPtr defView = FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
+                if (defView == IntPtr.Zero)
+                {
+                    EnumWindows((top, l) =>
+                    {
+                        IntPtr d = FindWindowEx(top, IntPtr.Zero, "SHELLDLL_DefView", null);
+                        if (d != IntPtr.Zero) { defView = d; return false; }
+                        return true;
+                    }, IntPtr.Zero);
+                }
+                return defView != IntPtr.Zero && IsWindowVisible(defView);
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
         public static string GetDesktopHostDiagnostics()
         {
             try

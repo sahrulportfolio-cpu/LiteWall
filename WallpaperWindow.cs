@@ -20,6 +20,7 @@ namespace LiteWall
         private Rectangle _targetBounds;
         private MonitorOrientation _orientation = MonitorOrientation.Auto;
         private DesktopRenderMode _renderMode = DesktopRenderMode.Auto;
+        private bool _usingOverlayFallback = false;
         private bool _allowAudio = true;
         private bool _isPlaying = false;
         private bool _hasMedia = false;
@@ -102,14 +103,22 @@ namespace LiteWall
         private void OnSourceInitialized(object sender, EventArgs e)
         {
             _hwnd = new WindowInteropHelper(this).Handle;
+            bool raisedDesktop = Win32Interop.IsRaisedDesktopActive();
+            bool autoNeedsOverlay = (_renderMode == DesktopRenderMode.Auto) && raisedDesktop && !Win32Interop.IsDesktopIconsVisible();
+            _usingOverlayFallback = (_renderMode == DesktopRenderMode.UniversalOverlay) || autoNeedsOverlay;
+
             var hwndSource = HwndSource.FromHwnd(_hwnd);
             if (hwndSource != null)
             {
-                if (_renderMode == DesktopRenderMode.SafeLayered && hwndSource.CompositionTarget != null)
+                // On Win11 24H2/25H2/26H2+ Raised Desktop, automatically use SoftwareOnly layered rendering
+                // so WPF blits reliably onto the WS_EX_LAYERED Progman child window without D3D9 conflicts.
+                if (!_usingOverlayFallback &&
+                    (_renderMode == DesktopRenderMode.SafeLayered || (_renderMode == DesktopRenderMode.Auto && raisedDesktop)) &&
+                    hwndSource.CompositionTarget != null)
                 {
                     hwndSource.CompositionTarget.RenderMode = RenderMode.SoftwareOnly;
                 }
-                if (_renderMode == DesktopRenderMode.UniversalOverlay)
+                if (_usingOverlayFallback)
                 {
                     hwndSource.AddHook(OverlayWndProc);
                 }
@@ -122,7 +131,7 @@ namespace LiteWall
 
         private IntPtr OverlayWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (msg == Win32Interop.WM_WINDOWPOSCHANGING)
+            if (_usingOverlayFallback && msg == Win32Interop.WM_WINDOWPOSCHANGING)
             {
                 Win32Interop.EnforceBottomZOrder(lParam);
             }
@@ -133,7 +142,7 @@ namespace LiteWall
         {
             if (_isClosed || _hwnd == IntPtr.Zero || !Win32Interop.IsValidWindow(_hwnd)) return;
 
-            if (_renderMode == DesktopRenderMode.UniversalOverlay)
+            if (_usingOverlayFallback || _renderMode == DesktopRenderMode.UniversalOverlay)
             {
                 _workerW = IntPtr.Zero;
                 Win32Interop.ConfigureUniversalOverlay(_hwnd, _targetBounds);
@@ -141,6 +150,15 @@ namespace LiteWall
             else
             {
                 _workerW = Win32Interop.EnsureWindowEmbedded(_hwnd, _targetBounds);
+                // If desktop shell embedding fails completely (e.g. future Windows shell change),
+                // automatically fall back to Universal Overlay so the wallpaper still displays.
+                if (_workerW == IntPtr.Zero && _renderMode == DesktopRenderMode.Auto)
+                {
+                    _usingOverlayFallback = true;
+                    var src = HwndSource.FromHwnd(_hwnd);
+                    if (src != null) src.AddHook(OverlayWndProc);
+                    Win32Interop.ConfigureUniversalOverlay(_hwnd, _targetBounds);
+                }
             }
         }
 
@@ -401,7 +419,7 @@ namespace LiteWall
 
             if (_hwnd != IntPtr.Zero)
             {
-                if (_renderMode == DesktopRenderMode.UniversalOverlay)
+                if (_usingOverlayFallback || _renderMode == DesktopRenderMode.UniversalOverlay)
                 {
                     ApplyDesktopAttachment();
                 }
