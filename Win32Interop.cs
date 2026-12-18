@@ -780,51 +780,79 @@ namespace LiteWall
         private const int WCA_ACCENT_POLICY = 19;
 
         /// <summary>
-        /// Enables or disables true frosted-glass Acrylic blur-behind on Windows 10 &amp; Windows 11.
-        /// Uses DwmExtendFrameIntoClientArea(-1) + SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)
-        /// so borderless WPF WindowChrome windows render vivid real-time frosted glass over the desktop/live wallpaper.
+        /// Checks whether Windows "Transparency effects" is enabled on this machine.
+        /// Calling SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND) while Windows
+        /// Transparency Effects is OFF (0) causes DWM to paint an opaque solid fallback wall behind
+        /// layered WPF windows, destroying per-pixel alpha transparency.
         /// </summary>
-        public static void ApplyGlassmorphism(IntPtr hwnd, bool enable)
+        public static bool IsWindowsTransparencyEnabled()
+        {
+            try
+            {
+                if (System.Windows.SystemParameters.HighContrast)
+                    return false;
+
+                using (var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
+                    @"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                {
+                    if (key != null)
+                    {
+                        object val = key.GetValue("EnableTransparency");
+                        if (val != null)
+                            return Convert.ToInt32(val) != 0;
+                    }
+                }
+            }
+            catch { }
+            return true;
+        }
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateRoundRectRgn(int nLeftRect, int nTopRect, int nRightRect, int nBottomRect, int nWidthEllipse, int nHeightEllipse);
+
+        [DllImport("user32.dll")]
+        private static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
+
+        /// <summary>
+        /// Applies optional DWM frosted blur-behind ONLY when Windows Transparency Effects are enabled.
+        /// - Win11 + Transparency ON: ACCENT_ENABLE_ACRYLICBLURBEHIND (4) + rounded region clip (zero corner bleed)
+        /// - Win10 + Transparency ON: ACCENT_ENABLE_BLURBEHIND (3) + rounded region clip (zero drag lag, zero corner bleed)
+        /// - Any PC with Transparency OFF (or Solid mode): ACCENT_DISABLED (0) so WPF AllowsTransparency=true
+        ///   per-pixel 60-70% frosted glass ALWAYS renders cleanly and never falls back to opaque black.
+        /// </summary>
+        public static void ApplyGlassmorphism(IntPtr hwnd, bool enable, int pixelWidth = 0, int pixelHeight = 0, int cornerRadiusPx = 0)
         {
             if (!IsValidWindow(hwnd)) return;
 
-            try
-            {
-                int darkMode = 1;
-                DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkMode, sizeof(int));
-
-                int roundCorner = 2; // DWMWCP_ROUND
-                DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref roundCorner, sizeof(int));
-            }
-            catch { }
+            bool useDwmBlur = enable && IsWindowsTransparencyEnabled();
 
             try
             {
-                var margins = enable
-                    ? new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 }
-                    : new MARGINS { Left = 0, Right = 0, Top = 0, Bottom = 0 };
-                DwmExtendFrameIntoClientArea(hwnd, ref margins);
-            }
-            catch { }
-
-            // Clear Win11 DWMWA_SYSTEMBACKDROP_TYPE so SetWindowCompositionAttribute Acrylic controls the exact frost tint cleanly
-            try
-            {
-                if (GetWindowsBuildNumber() >= 22621)
+                if (useDwmBlur && pixelWidth > 0 && pixelHeight > 0 && cornerRadiusPx > 0)
                 {
-                    int noneBackdrop = 1; // DWMSBT_NONE
-                    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref noneBackdrop, sizeof(int));
+                    IntPtr rgn = CreateRoundRectRgn(0, 0, pixelWidth + 1, pixelHeight + 1, cornerRadiusPx * 2, cornerRadiusPx * 2);
+                    if (rgn != IntPtr.Zero)
+                    {
+                        if (SetWindowRgn(hwnd, rgn, true) == 0)
+                            DeleteObject(rgn);
+                    }
+                }
+                else
+                {
+                    SetWindowRgn(hwnd, IntPtr.Zero, true);
                 }
             }
             catch { }
 
             try
             {
+                bool isWin11 = GetWindowsBuildNumber() >= 22000;
                 var accent = new AccentPolicy
                 {
-                    AccentState = enable ? 4 : 0, // 4 = ACCENT_ENABLE_ACRYLICBLURBEHIND, 0 = ACCENT_DISABLED
-                    AccentFlags = enable ? 2 : 0,
-                    GradientColor = enable ? 0x24161212u : 0u, // Light ABGR frost (~14% alpha) so live wallpaper glows through vividly
+                    // Win11 uses smooth Acrylic (4); Win10 uses BlurBehind (3) to avoid the Win10 Acrylic drag-lag bug
+                    AccentState = useDwmBlur ? (isWin11 ? 4 : 3) : 0,
+                    AccentFlags = useDwmBlur ? 2 : 0,
+                    GradientColor = (useDwmBlur && isWin11) ? 0x01100D0Du : 0u,
                     AnimationId = 0
                 };
                 int size = Marshal.SizeOf(accent);
@@ -838,14 +866,7 @@ namespace LiteWall
                         SizeOfData = size,
                         Data = ptr
                     };
-                    int hr = SetWindowCompositionAttribute(hwnd, ref data);
-                    if (enable && hr == 0)
-                    {
-                        // Fallback to standard BlurBehind (AccentState = 3) if Acrylic isn't supported
-                        accent.AccentState = 3;
-                        Marshal.StructureToPtr(accent, ptr, false);
-                        SetWindowCompositionAttribute(hwnd, ref data);
-                    }
+                    SetWindowCompositionAttribute(hwnd, ref data);
                 }
                 finally
                 {
@@ -1037,6 +1058,100 @@ namespace LiteWall
             }
 
             MoveWindow(hwnd, offsetX, offsetY, targetBounds.Width, targetBounds.Height, true);
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+        private const uint GW_HWNDNEXT = 2;
+        private const int DWMWA_CLOAKED = 14;
+
+        /// <summary>
+        /// Returns true if another visible, non-desktop application window overlaps behind selfHwnd.
+        /// Used when Windows Transparency Effects are OFF so LiteWall adapts to whatever app/tab is
+        /// actually underneath instead of showing the desktop wallpaper over another app.
+        /// </summary>
+        public static bool IsAppWindowBehind(IntPtr selfHwnd)
+        {
+            if (!IsValidWindow(selfHwnd)) return false;
+
+            RECT selfRect;
+            if (!GetWindowRect(selfHwnd, out selfRect)) return false;
+            int selfW = selfRect.Right - selfRect.Left;
+            int selfH = selfRect.Bottom - selfRect.Top;
+            if (selfW <= 0 || selfH <= 0) return false;
+            long selfArea = (long)selfW * selfH;
+
+            uint myPid = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
+            IntPtr cur = GetWindow(selfHwnd, GW_HWNDNEXT);
+            int guard = 0;
+
+            while (cur != IntPtr.Zero && guard++ < 120)
+            {
+                if (IsWindowVisible(cur) && !IsIconic(cur))
+                {
+                    uint pid;
+                    GetWindowThreadProcessId(cur, out pid);
+                    if (pid != myPid)
+                    {
+                        int cloaked = 0;
+                        try { DwmGetWindowAttribute(cur, DWMWA_CLOAKED, out cloaked, sizeof(int)); } catch { }
+                        if (cloaked == 0)
+                        {
+                            var cls = new StringBuilder(64);
+                            GetClassName(cur, cls, cls.Capacity);
+                            string clsName = cls.ToString();
+                            if (clsName != "Progman" &&
+                                clsName != "WorkerW" &&
+                                clsName != "Shell_TrayWnd" &&
+                                clsName != "Shell_SecondaryTrayWnd" &&
+                                clsName != "Windows.UI.Core.CoreWindow")
+                            {
+                                RECT r;
+                                if (GetWindowRect(cur, out r))
+                                {
+                                    int ix1 = Math.Max(selfRect.Left, r.Left);
+                                    int iy1 = Math.Max(selfRect.Top, r.Top);
+                                    int ix2 = Math.Min(selfRect.Right, r.Right);
+                                    int iy2 = Math.Min(selfRect.Bottom, r.Bottom);
+                                    if (ix2 > ix1 && iy2 > iy1)
+                                    {
+                                        long interArea = (long)(ix2 - ix1) * (iy2 - iy1);
+                                        if (interArea * 100 >= selfArea * 12) // overlaps >= 12%
+                                        {
+                                            int ex = GetWindowLong(cur, GWL_EXSTYLE);
+                                            if ((ex & WS_EX_TOOLWINDOW) == 0)
+                                                return true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                cur = GetWindow(cur, GW_HWNDNEXT);
+            }
+
+            return false;
+        }
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+        public static string GetStaticDesktopWallpaperPath()
+        {
+            try
+            {
+                var sb = new StringBuilder(512);
+                if (SystemParametersInfo(SPI_GETDESKWALLPAPER, (uint)sb.Capacity, sb, 0))
+                {
+                    string wallPath = sb.ToString();
+                    if (!string.IsNullOrEmpty(wallPath) && System.IO.File.Exists(wallPath))
+                        return wallPath;
+                }
+            }
+            catch { }
+            return null;
         }
 
         /// <summary>

@@ -40,6 +40,7 @@ namespace LiteWall
         private readonly Action<string> _onOptimizeRequested;
         private readonly Action _onUninstallRequested;
         private readonly Action _onExitRequested;
+        private readonly Func<WallpaperWindow> _getWallpaperHost;
 
         private readonly Dictionary<string, BitmapSource> _thumbCache =
             new Dictionary<string, BitmapSource>(StringComparer.OrdinalIgnoreCase);
@@ -169,9 +170,17 @@ namespace LiteWall
         // Glassmorphism chrome & surface references
         private readonly WindowChrome _windowChrome;
         private readonly Border _outerBorder;
+        private readonly Border _liveBackdropLayer;
+        private readonly System.Windows.Shapes.Rectangle _liveBackdropRect;
+        private readonly Border _glassTintLayer;
+        private readonly Border _glassNoiseLayer;
+        private readonly Border _glassSheenLayer;
         private readonly Border _titleBar;
         private readonly Border _sidebarBorder;
+        private readonly Grid _centerHost;
         private readonly Button _glassToggleBtn;
+        private BitmapImage _staticWallCache;
+        private string _staticWallCachePath;
 
         public ControlPanelWindow(
             AppConfig config,
@@ -181,7 +190,8 @@ namespace LiteWall
             Action onToggleManualPause,
             Action<string> onOptimizeRequested,
             Action onUninstallRequested,
-            Action onExitRequested)
+            Action onExitRequested,
+            Func<WallpaperWindow> getWallpaperHost = null)
         {
             _config = config;
             _library = library ?? new List<LibraryItem>();
@@ -192,6 +202,7 @@ namespace LiteWall
             _onOptimizeRequested = onOptimizeRequested;
             _onUninstallRequested = onUninstallRequested;
             _onExitRequested = onExitRequested;
+            _getWallpaperHost = getWallpaperHost;
 
             ShadcnUi.ApplyThemeResources(_config.EnableGlassmorphism);
 
@@ -205,9 +216,10 @@ namespace LiteWall
             Width = Math.Min(1180, Math.Max(MinWidth, workW - (_isCompactScreen ? 24 : 60)));
             Height = Math.Min(720, Math.Max(MinHeight, workH - (_isCompactScreen ? 24 : 60)));
             WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
             ResizeMode = ResizeMode.CanResize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            Background = ShadcnUi.Bg;
+            Background = Brushes.Transparent;
             Foreground = ShadcnUi.TextPrimary;
             FontFamily = ShadcnUi.GetAppFontFamily();
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Ideal);
@@ -221,7 +233,7 @@ namespace LiteWall
             {
                 CaptionHeight = 42,
                 ResizeBorderThickness = new Thickness(6),
-                GlassFrameThickness = _config.EnableGlassmorphism ? new Thickness(-1) : new Thickness(0),
+                GlassFrameThickness = new Thickness(0),
                 CornerRadius = new CornerRadius(12)
             };
             WindowChrome.SetWindowChrome(this, _windowChrome);
@@ -234,9 +246,36 @@ namespace LiteWall
             {
                 Background = ShadcnUi.Bg,
                 BorderBrush = ShadcnUi.Border,
-                BorderThickness = new Thickness(1)
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                ClipToBounds = true
             };
             _outerBorder = outerBorder;
+            StateChanged += (s, e) =>
+            {
+                bool isMax = WindowState == WindowState.Maximized;
+                _outerBorder.CornerRadius = isMax ? new CornerRadius(0) : new CornerRadius(12);
+                _outerBorder.BorderThickness = isMax ? new Thickness(0) : new Thickness(1);
+                if (_liveBackdropLayer != null)
+                    _liveBackdropLayer.CornerRadius = isMax ? new CornerRadius(0) : new CornerRadius(11);
+                if (_glassTintLayer != null)
+                    _glassTintLayer.CornerRadius = isMax ? new CornerRadius(0) : new CornerRadius(11);
+                if (_glassNoiseLayer != null)
+                    _glassNoiseLayer.CornerRadius = isMax ? new CornerRadius(0) : new CornerRadius(11);
+                if (_glassSheenLayer != null)
+                    _glassSheenLayer.CornerRadius = isMax ? new CornerRadius(0) : new CornerRadius(11);
+                RefreshDwmGlassRegion();
+                RefreshGlassBackdrop();
+            };
+            SizeChanged += (s, e) =>
+            {
+                RefreshDwmGlassRegion();
+                RefreshGlassBackdrop();
+            };
+            LocationChanged += (s, e) => RefreshGlassBackdrop();
+            Loaded += (s, e) => RefreshGlassBackdrop();
+            Activated += (s, e) => RefreshGlassBackdrop();
+            Deactivated += (s, e) => RefreshGlassBackdrop();
 
             var shellGrid = new Grid();
             shellGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(42) });
@@ -283,7 +322,7 @@ namespace LiteWall
                 Foreground = ShadcnUi.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            var verBadge = ShadcnUi.CreateBadge("v2.5.4", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
+            var verBadge = ShadcnUi.CreateBadge("v2.5.5", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
             verBadge.Margin = new Thickness(8, 0, 0, 0);
             verBadge.VerticalAlignment = VerticalAlignment.Center;
             brandStack.Children.Add(verBadge);
@@ -300,7 +339,7 @@ namespace LiteWall
             };
 
             _glassToggleBtn = ShadcnUi.CreateButton(
-                "Glass", "sparkles", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.Hex("#2D214A"), ShadcnUi.AccentBorder, 26, 13, 12);
+                "Glass", "sparkles", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.MutedBg, ShadcnUi.AccentBorder, 26, 13, 12);
             _glassToggleBtn.Padding = new Thickness(10, 0, 10, 0);
             _glassToggleBtn.Margin = new Thickness(0, 0, 8, 0);
             _glassToggleBtn.ToolTip = "Toggle Glassmorphism UI (Frosted Acrylic / Solid Dark)";
@@ -310,13 +349,13 @@ namespace LiteWall
 
             var statusPill = new Border
             {
-                Background = ShadcnUi.Elevated,
-                BorderBrush = ShadcnUi.Border,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(10, 4, 10, 4),
                 VerticalAlignment = VerticalAlignment.Center
             };
+            ShadcnUi.BindBrush(statusPill, Border.BackgroundProperty, ShadcnUi.Elevated);
+            ShadcnUi.BindBrush(statusPill, Border.BorderBrushProperty, ShadcnUi.Border);
             var statusRow = new StackPanel { Orientation = Orientation.Horizontal };
             _statusDot = new Ellipse
             {
@@ -387,11 +426,12 @@ namespace LiteWall
 
             var topSide = new StackPanel();
             var addVideoSideBtn = ShadcnUi.CreateButton(
-                "Add Video", "plus", ShadcnUi.AccentDark, ShadcnUi.TextPrimary, ShadcnUi.Accent, null, 36, 8, 15);
-            addVideoSideBtn.Margin = new Thickness(0, 0, 0, 14);
+                "Add Video", "plus", ShadcnUi.AccentDark, ShadcnUi.TextPrimary, ShadcnUi.AccentHover, ShadcnUi.AccentBorder, 36, 8, 15);
+            addVideoSideBtn.Margin = new Thickness(0, 0, 0, 12);
             addVideoSideBtn.Click += (s, e) => BrowseAndAddVideos();
             topSide.Children.Add(addVideoSideBtn);
 
+            topSide.Children.Add(CreateMenuDivider(0, 10));
             topSide.Children.Add(CreateSidebarSectionLabel("WORKSPACE"));
             _navLibraryBtn = CreateSidebarNavButton("layout-grid", "Library", out _libCountBadgeText);
             _navLibraryBtn.Click += (s, e) => SwitchPage(NavPage.Library);
@@ -407,8 +447,9 @@ namespace LiteWall
             topSide.Children.Add(_navFavoritesBtn);
             topSide.Children.Add(_navDiscoverBtn);
 
+            topSide.Children.Add(CreateMenuDivider(10, 10));
             var sysLabel = CreateSidebarSectionLabel("SYSTEM");
-            sysLabel.Margin = new Thickness(8, 14, 0, 6);
+            sysLabel.Margin = new Thickness(8, 0, 0, 6);
             topSide.Children.Add(sysLabel);
 
             _navMonitorsBtn = CreateSidebarNavButton("monitor", "Monitors", out dummyB3);
@@ -484,7 +525,7 @@ namespace LiteWall
             quickRow.Children.Add(traySideBtn);
 
             var quitSideBtn = ShadcnUi.CreateButton(
-                "Quit", "power", ShadcnUi.DestructiveSoft, ShadcnUi.DestructiveText, ShadcnUi.Hex("#3D1A1E"), ShadcnUi.Hex("#4B1D24"), 30, 7, 13);
+                "Quit", "power", ShadcnUi.DestructiveSoft, ShadcnUi.DestructiveText, ShadcnUi.Hex("#55EF4444"), ShadcnUi.Hex("#70F87171"), 30, 7, 13);
             quitSideBtn.Padding = new Thickness(6, 0, 6, 0);
             quitSideBtn.ToolTip = "Exit LiteWall and restore static wallpaper";
             quitSideBtn.Click += (s, e) => { if (_onExitRequested != null) _onExitRequested(); };
@@ -501,7 +542,9 @@ namespace LiteWall
             bodyGrid.Children.Add(sidebarBorder);
 
             // -------------------- CENTER CONTENT HOST --------------------
-            var centerHost = new Grid { Background = ShadcnUi.Bg };
+            var centerHost = new Grid();
+            centerHost.SetResourceReference(Grid.BackgroundProperty, "SurfaceCenterBg");
+            _centerHost = centerHost;
 
             // PAGE 1: GALLERY (Library & Favorites)
             _galleryPage = BuildGalleryPage(
@@ -580,8 +623,73 @@ namespace LiteWall
             Grid.SetRow(bodyGrid, 1);
             shellGrid.Children.Add(bodyGrid);
 
-            outerBorder.Child = shellGrid;
+            var outerLayerGrid = new Grid();
+
+            // Layer 0: High-blur GPU Gaussian live wallpaper backdrop (when over desktop & Windows Transparency is OFF)
+            _liveBackdropRect = new System.Windows.Shapes.Rectangle
+            {
+                Margin = new Thickness(-64),
+                IsHitTestVisible = false,
+                Effect = new System.Windows.Media.Effects.BlurEffect
+                {
+                    Radius = 64,
+                    KernelType = System.Windows.Media.Effects.KernelType.Gaussian,
+                    RenderingBias = System.Windows.Media.Effects.RenderingBias.Performance
+                }
+            };
+            _liveBackdropLayer = new Border
+            {
+                CornerRadius = new CornerRadius(11),
+                ClipToBounds = true,
+                IsHitTestVisible = false,
+                Opacity = 1.0,
+                Visibility = Visibility.Collapsed,
+                Child = _liveBackdropRect
+            };
+
+            // Layer 1: Subtle Figma-style frosted glass specular highlight sheen (~10% white reflection)
+            var sheenGrad = new LinearGradientBrush
+            {
+                StartPoint = new Point(0, 0),
+                EndPoint = new Point(0.85, 0.95)
+            };
+            sheenGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#1EFFFFFF"), 0.0));
+            sheenGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#08FFFFFF"), 0.35));
+            sheenGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#00FFFFFF"), 0.72));
+            sheenGrad.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#10FFFFFF"), 1.0));
+            sheenGrad.Freeze();
+
+            _glassTintLayer = new Border
+            {
+                CornerRadius = new CornerRadius(11),
+                IsHitTestVisible = false
+            };
+            _glassTintLayer.SetResourceReference(Border.BackgroundProperty, "SurfaceOuterBg");
+
+            _glassNoiseLayer = new Border
+            {
+                Background = ShadcnUi.GetGlassNoiseBrush(),
+                CornerRadius = new CornerRadius(11),
+                IsHitTestVisible = false,
+                Visibility = _config.EnableGlassmorphism ? Visibility.Visible : Visibility.Collapsed
+            };
+
+            _glassSheenLayer = new Border
+            {
+                Background = sheenGrad,
+                IsHitTestVisible = false,
+                CornerRadius = new CornerRadius(11),
+                Visibility = _config.EnableGlassmorphism ? Visibility.Visible : Visibility.Collapsed
+            };
+            outerLayerGrid.Children.Add(_liveBackdropLayer);
+            outerLayerGrid.Children.Add(_glassTintLayer);
+            outerLayerGrid.Children.Add(_glassNoiseLayer);
+            outerLayerGrid.Children.Add(_glassSheenLayer);
+            outerLayerGrid.Children.Add(shellGrid);
+            outerBorder.Child = outerLayerGrid;
             Content = outerBorder;
+
+            SystemEvents.UserPreferenceChanged += OnSystemPreferenceChanged;
 
             _selectedItem = _library.FirstOrDefault(i => IsCurrentlyActive(i.FilePath)) ?? _library.FirstOrDefault();
 
@@ -630,19 +738,19 @@ namespace LiteWall
             Grid.SetColumn(titleStack, 0);
             header.Children.Add(titleStack);
 
-            // shadcn Search Input
+            // Glass Search Input (no black container fill)
             var searchBorder = new Border
             {
-                Background = ShadcnUi.Card,
-                BorderBrush = ShadcnUi.Border,
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
+                CornerRadius = new CornerRadius(10),
                 Width = _isCompactScreen ? 168 : 220,
                 Height = 34,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Margin = new Thickness(12, 0, 0, 0),
                 Padding = new Thickness(10, 0, 10, 0)
             };
+            ShadcnUi.BindBrush(searchBorder, Border.BackgroundProperty, ShadcnUi.Elevated);
+            ShadcnUi.BindBrush(searchBorder, Border.BorderBrushProperty, ShadcnUi.Border);
             var sGrid = new Grid();
             sGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             sGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -707,12 +815,12 @@ namespace LiteWall
                 Width = 48,
                 Height = 48,
                 CornerRadius = new CornerRadius(12),
-                Background = ShadcnUi.AccentSoft,
-                BorderBrush = ShadcnUi.AccentBorder,
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 0, 0, 12),
-                Child = LucideIcons.Create("film", 22, ShadcnUi.Accent)
+                Child = LucideIcons.Create("film", 22, ShadcnUi.ResolveBrush(ShadcnUi.Accent))
             };
+            ShadcnUi.BindBrush(eIconWrap, Border.BackgroundProperty, ShadcnUi.AccentSoft);
+            ShadcnUi.BindBrush(eIconWrap, Border.BorderBrushProperty, ShadcnUi.AccentBorder);
             es.Children.Add(eIconWrap);
             es.Children.Add(new TextBlock
             {
@@ -731,7 +839,7 @@ namespace LiteWall
                 Margin = new Thickness(0, 6, 0, 16)
             });
             var eRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-            var eAdd = ShadcnUi.CreateButton("Add Video", "plus", ShadcnUi.AccentDark, ShadcnUi.TextPrimary, ShadcnUi.Accent, null, 34, 8, 14);
+            var eAdd = ShadcnUi.CreateButton("Add Video", "plus", ShadcnUi.AccentDark, ShadcnUi.TextPrimary, ShadcnUi.AccentHover, ShadcnUi.AccentBorder, 34, 8, 14);
             eAdd.Margin = new Thickness(0, 0, 8, 0);
             eAdd.Click += (s, e) => BrowseAndAddVideos();
             var eDisc = ShadcnUi.CreateButton("Discover 4K Sites", "compass", ShadcnUi.Elevated, ShadcnUi.TextPrimary, ShadcnUi.MutedBg, ShadcnUi.Border, 34, 8, 14);
@@ -850,7 +958,7 @@ namespace LiteWall
             visHeader.Children.Add(CreateCardHeading("Display Topology", "Detected active screens (max 4) — drag tiles to reorder"));
 
             var visActions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var identifyBtn = ShadcnUi.CreateButton("Identify", "monitor", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.Hex("#2D214A"), ShadcnUi.AccentBorder, 30, 7, 13);
+            var identifyBtn = ShadcnUi.CreateButton("Identify", "monitor", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.MutedBg, ShadcnUi.AccentBorder, 30, 7, 13);
             identifyBtn.Padding = new Thickness(10, 0, 10, 0);
             identifyBtn.ToolTip = "Flash display numbers (1–4) on each connected screen";
             identifyBtn.Click += (s, e) => IdentifyMonitors();
@@ -874,13 +982,13 @@ namespace LiteWall
 
             var visCanvasWrap = new Border
             {
-                Background = ShadcnUi.Bg,
-                BorderBrush = ShadcnUi.Border,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(10),
                 Padding = new Thickness(10, 12, 10, 10),
                 Margin = new Thickness(0, 12, 0, 0)
             };
+            visCanvasWrap.SetResourceReference(Border.BackgroundProperty, "SurfaceWell");
+            ShadcnUi.BindBrush(visCanvasWrap, Border.BorderBrushProperty, ShadcnUi.Border);
             var visInner = new StackPanel();
             topologyCanvas = new Canvas
             {
@@ -955,9 +1063,9 @@ namespace LiteWall
                 {
                     Width = 8,
                     Height = 8,
-                    Fill = ShadcnUi.Accent,
                     Visibility = Visibility.Collapsed
                 };
+                ShadcnUi.BindBrush(radioDot, Shape.FillProperty, ShadcnUi.Accent);
                 radioOuter.Child = radioDot;
                 _modeOptionDots[i] = radioDot;
                 Grid.SetColumn(radioOuter, 0);
@@ -1010,10 +1118,10 @@ namespace LiteWall
             {
                 Text = "",
                 FontSize = 11.5,
-                Foreground = ShadcnUi.Accent,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 10, 0, 14)
             };
+            ShadcnUi.BindBrush(hintText, TextBlock.ForegroundProperty, ShadcnUi.Accent);
             rightStack.Children.Add(hintText);
 
             for (int i = 0; i < AppConfig.MaxMonitors; i++)
@@ -1021,13 +1129,13 @@ namespace LiteWall
                 int slotIdx = i;
                 var slotCard = new Border
                 {
-                    Background = ShadcnUi.Bg,
-                    BorderBrush = ShadcnUi.Border,
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(10),
                     Padding = new Thickness(12, 11, 12, 11),
                     Margin = new Thickness(0, 0, 0, i < AppConfig.MaxMonitors - 1 ? 10 : 0)
                 };
+                slotCard.SetResourceReference(Border.BackgroundProperty, "SurfaceWell");
+                ShadcnUi.BindBrush(slotCard, Border.BorderBrushProperty, ShadcnUi.Border);
                 var sStack = new StackPanel();
                 var lbl = new TextBlock
                 {
@@ -1183,7 +1291,7 @@ namespace LiteWall
                 Margin = new Thickness(0, 12, 0, 14)
             });
 
-            var hideNowBtn = ShadcnUi.CreateButton("Hide to Tray (~5 MB RAM)", "minimize-2", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.Hex("#2D214A"), ShadcnUi.AccentBorder, 34, 8, 14);
+            var hideNowBtn = ShadcnUi.CreateButton("Hide to Tray (~5 MB RAM)", "minimize-2", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.MutedBg, ShadcnUi.AccentBorder, 34, 8, 14);
             hideNowBtn.Click += (s, e) => Close();
             tStack.Children.Add(hideNowBtn);
 
@@ -1219,11 +1327,11 @@ namespace LiteWall
                 Width = 28,
                 Height = 28,
                 CornerRadius = new CornerRadius(7),
-                Background = ShadcnUi.Elevated,
-                BorderBrush = ShadcnUi.Border,
                 BorderThickness = new Thickness(1),
-                Child = LucideIcons.Create(lucideIcon, 14, accent)
+                Child = LucideIcons.Create(lucideIcon, 14, ShadcnUi.ResolveBrush(accent))
             };
+            ShadcnUi.BindBrush(iconWrap, Border.BackgroundProperty, ShadcnUi.Elevated);
+            ShadcnUi.BindBrush(iconWrap, Border.BorderBrushProperty, ShadcnUi.Border);
             Grid.SetColumn(iconWrap, 1);
             top.Children.Add(iconWrap);
             st.Children.Add(top);
@@ -1251,20 +1359,20 @@ namespace LiteWall
             var graphHost = new Border
             {
                 Height = 52,
-                Background = ShadcnUi.Bg,
-                BorderBrush = ShadcnUi.Border,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(6, 6, 6, 4),
                 ClipToBounds = true
             };
+            graphHost.SetResourceReference(Border.BackgroundProperty, "SurfaceWell");
+            ShadcnUi.BindBrush(graphHost, Border.BorderBrushProperty, ShadcnUi.Border);
             sparkline = new Polyline
             {
-                Stroke = accent,
                 StrokeThickness = 2,
                 StrokeLineJoin = PenLineJoin.Round,
                 Stretch = Stretch.None
             };
+            ShadcnUi.BindBrush(sparkline, Shape.StrokeProperty, accent);
             var canvas = new Canvas { Height = 40, Width = 220 };
             canvas.Children.Add(sparkline);
             graphHost.Child = new Viewbox { Stretch = Stretch.Fill, Child = canvas };
@@ -1628,30 +1736,63 @@ namespace LiteWall
             toolsStack.Children.Add(CreateCardHeading("Optimization & Maintenance", "Reduce GPU load or manage LiteWall installation"));
 
             optimizeBtn = ShadcnUi.CreateButton(
-                "Optimize Active Video (30fps)", "zap", ShadcnUi.AccentDark, ShadcnUi.TextPrimary, ShadcnUi.Accent, null, 36, 8, 15);
+                "Optimize Active Video (30fps)", "zap", ShadcnUi.AccentDark, ShadcnUi.TextPrimary, ShadcnUi.AccentHover, ShadcnUi.AccentBorder, 36, 8, 15);
             optimizeBtn.Margin = new Thickness(0, 14, 0, 8);
             optimizeBtn.Click += (s, e) => { if (_onOptimizeRequested != null) _onOptimizeRequested(_config.VideoPath); };
             toolsStack.Children.Add(optimizeBtn);
 
-            var diagRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-            diagRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
-            diagRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-            diagRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
             var reportBtn = ShadcnUi.CreateButton(
-                "Report Bug (Copy Log)", "bug", ShadcnUi.Elevated, ShadcnUi.TextPrimary, ShadcnUi.MutedBg, ShadcnUi.Border, 34, 8, 14);
-            reportBtn.ToolTip = "Copies system diagnostics & crash.log to clipboard and opens GitHub Issues";
+                "Report Bug (Copy Log & GitHub)", "bug", ShadcnUi.Elevated, ShadcnUi.TextPrimary, ShadcnUi.MutedBg, ShadcnUi.Border, 34, 8, 14);
+            reportBtn.Margin = new Thickness(0, 0, 0, 8);
+            reportBtn.ToolTip = "Copies full system diagnostics, session events & crash.log to clipboard and opens GitHub Issues";
             reportBtn.Click += (s, e) =>
             {
                 LiteWallApp.CopyDiagnosticsAndOpenIssue("[Bug] LiteWall issue", "Settings -> Report Bug", null);
                 MessageBox.Show(this,
-                    "Diagnostics & crash log copied to clipboard!\n\nGitHub Issues has been opened in your browser — press Ctrl+V if needed and submit your report.",
+                    "Full diagnostics & session log copied to clipboard!\n\nGitHub Issues has been opened in your browser — press Ctrl+V if needed and submit your report.",
                     "LiteWall — Bug Report Ready",
                     MessageBoxButton.OK,
                     MessageBoxImage.Information);
             };
-            Grid.SetColumn(reportBtn, 0);
-            diagRow.Children.Add(reportBtn);
+            toolsStack.Children.Add(reportBtn);
+
+            var diagRow = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            diagRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            diagRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            diagRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var saveLogBtn = ShadcnUi.CreateButton(
+                "Save Log (.txt)", "download", ShadcnUi.Elevated, ShadcnUi.TextPrimary, ShadcnUi.MutedBg, ShadcnUi.Border, 34, 8, 14);
+            saveLogBtn.ToolTip = "Save diagnostic report & session events as a .txt file to share without a GitHub account";
+            saveLogBtn.Click += (s, e) =>
+            {
+                var dlg = new SaveFileDialog
+                {
+                    Title = "Save LiteWall Diagnostic Report",
+                    Filter = "Text Files (*.txt)|*.txt|All Files (*.*)|*.*",
+                    FileName = "LiteWall_Diagnostic_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt",
+                    InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)
+                };
+                if (dlg.ShowDialog(this) == true)
+                {
+                    try
+                    {
+                        LiteWallApp.SaveDiagnosticReportToFile(dlg.FileName, "Settings -> Save Log (.txt)");
+                        MessageBox.Show(this,
+                            "Diagnostic log saved to:\n" + dlg.FileName + "\n\nYou can send this file via Discord, WhatsApp, or GitHub.",
+                            "LiteWall — Log Saved",
+                            MessageBoxButton.OK,
+                            MessageBoxImage.Information);
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show(this, "Could not save log file:\n" + ex.Message, "LiteWall",
+                            MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+                }
+            };
+            Grid.SetColumn(saveLogBtn, 0);
+            diagRow.Children.Add(saveLogBtn);
 
             var logBtn = ShadcnUi.CreateButton(
                 "Log Folder", "folder-open", ShadcnUi.Elevated, ShadcnUi.TextSecondary, ShadcnUi.MutedBg, ShadcnUi.Border, 34, 8, 14);
@@ -1669,7 +1810,7 @@ namespace LiteWall
             dangerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
             var uninstallBtn = ShadcnUi.CreateButton(
-                "Uninstall", "trash-2", ShadcnUi.DestructiveSoft, ShadcnUi.DestructiveText, ShadcnUi.Hex("#3D1A1E"), ShadcnUi.Hex("#4B1D24"), 34, 8, 14);
+                "Uninstall", "trash-2", ShadcnUi.DestructiveSoft, ShadcnUi.DestructiveText, ShadcnUi.Hex("#55EF4444"), ShadcnUi.Hex("#70F87171"), 34, 8, 14);
             uninstallBtn.Click += (s, e) => { if (_onUninstallRequested != null) _onUninstallRequested(); };
             Grid.SetColumn(uninstallBtn, 0);
             dangerRow.Children.Add(uninstallBtn);
@@ -1790,13 +1931,13 @@ namespace LiteWall
             actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             actionRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            setBtn = ShadcnUi.CreateButton("Set Wallpaper", "image", ShadcnUi.AccentDark, ShadcnUi.TextPrimary, ShadcnUi.Accent, null, 36, 9, 15);
+            setBtn = ShadcnUi.CreateButton("Set Wallpaper", "image", ShadcnUi.AccentDark, ShadcnUi.TextPrimary, ShadcnUi.AccentHover, ShadcnUi.AccentBorder, 36, 9, 15);
             setBtn.Margin = new Thickness(0, 0, 6, 0);
             setBtn.Click += (s, e) => ApplySelectedWallpaper();
             Grid.SetColumn(setBtn, 0);
             actionRow.Children.Add(setBtn);
 
-            delBtn = ShadcnUi.CreateIconOnlyButton("trash-2", ShadcnUi.DestructiveSoft, ShadcnUi.DestructiveText, ShadcnUi.Hex("#3D1A1E"), ShadcnUi.Hex("#4B1D24"), 36, 9, 15);
+            delBtn = ShadcnUi.CreateIconOnlyButton("trash-2", ShadcnUi.DestructiveSoft, ShadcnUi.DestructiveText, ShadcnUi.Hex("#55EF4444"), ShadcnUi.Hex("#70F87171"), 36, 9, 15);
             delBtn.Margin = new Thickness(0, 0, 6, 0);
             delBtn.ToolTip = "Remove from Library (keeps file on disk)";
             delBtn.Click += (s, e) => RemoveSelectedFromLibrary();
@@ -1819,7 +1960,7 @@ namespace LiteWall
                 "zap",
                 ShadcnUi.AccentSoft,
                 ShadcnUi.Accent,
-                ShadcnUi.Hex("#2D214A"),
+                ShadcnUi.MutedBg,
                 ShadcnUi.AccentBorder,
                 34, 9, 14);
             optBtn.ToolTip = "Your monitor is " + monHeightLabel + " (" + monW + "×" + monH + ") — optimizing downscales the video to reduce GPU & VRAM load.";
@@ -2038,7 +2179,7 @@ namespace LiteWall
             };
             card.SetResourceReference(Border.BackgroundProperty, "SurfaceCard");
             if (isSelected)
-                card.BorderBrush = ShadcnUi.Accent;
+                card.SetResourceReference(Border.BorderBrushProperty, "ThemeAccentBorder");
             else
                 card.SetResourceReference(Border.BorderBrushProperty, "SurfaceBorder");
 
@@ -2160,17 +2301,18 @@ namespace LiteWall
                 HorizontalAlignment = HorizontalAlignment.Center,
                 Margin = new Thickness(18)
             };
-            addStack.Children.Add(new Border
+            var addPlusBadge = new Border
             {
                 Width = 44,
                 Height = 44,
                 CornerRadius = new CornerRadius(22),
-                Background = ShadcnUi.AccentSoft,
-                BorderBrush = ShadcnUi.AccentBorder,
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 0, 0, 12),
-                Child = LucideIcons.Create("plus", 20, ShadcnUi.Accent)
-            });
+                Child = LucideIcons.Create("plus", 20, ShadcnUi.ResolveBrush(ShadcnUi.Accent))
+            };
+            ShadcnUi.BindBrush(addPlusBadge, Border.BackgroundProperty, ShadcnUi.AccentSoft);
+            ShadcnUi.BindBrush(addPlusBadge, Border.BorderBrushProperty, ShadcnUi.AccentBorder);
+            addStack.Children.Add(addPlusBadge);
             addStack.Children.Add(new TextBlock
             {
                 Text = "Add Custom Website",
@@ -2301,18 +2443,19 @@ namespace LiteWall
                 Foreground = ShadcnUi.TextPrimary,
                 TextTrimming = TextTrimming.CharacterEllipsis
             });
-            var extIcon = LucideIcons.Create("external-link", 13, ShadcnUi.Accent);
+            var extIcon = LucideIcons.Create("external-link", 13, ShadcnUi.ResolveBrush(ShadcnUi.Accent));
             Grid.SetColumn((UIElement)extIcon, 1);
             titleRow.Children.Add(extIcon);
             footer.Children.Add(titleRow);
 
-            footer.Children.Add(new TextBlock
+            var hostLbl = new TextBlock
             {
                 Text = SiteManager.GetHostLabel(site.Url),
                 FontSize = 11,
-                Foreground = ShadcnUi.Accent,
                 Margin = new Thickness(0, 1, 0, 4)
-            });
+            };
+            ShadcnUi.BindBrush(hostLbl, TextBlock.ForegroundProperty, ShadcnUi.Accent);
+            footer.Children.Add(hostLbl);
 
             footer.Children.Add(new TextBlock
             {
@@ -2477,11 +2620,29 @@ namespace LiteWall
 
             // Set button appearance
             SetButtonContent(_setWallpaperBtn, isActive ? "Active" : "Set Wallpaper", isActive ? "check" : "image", ShadcnUi.TextPrimary);
-            _setWallpaperBtn.Background = isActive ? ShadcnUi.Hex("#16A34A") : ShadcnUi.AccentDark;
+            if (isActive)
+            {
+                _setWallpaperBtn.Background = _config.EnableGlassmorphism ? ShadcnUi.Hex("#E622C55E") : ShadcnUi.Hex("#16A34A");
+                _setWallpaperBtn.BorderBrush = _config.EnableGlassmorphism ? ShadcnUi.Hex("#FF86EFAC") : Brushes.Transparent;
+            }
+            else
+            {
+                ShadcnUi.BindBrush(_setWallpaperBtn, Control.BackgroundProperty, ShadcnUi.AccentDark);
+                ShadcnUi.BindBrush(_setWallpaperBtn, Control.BorderBrushProperty, ShadcnUi.AccentBorder);
+            }
 
             // Favorite button appearance
-            _favBtn.Content = LucideIcons.Create("star", 15, _selectedItem.IsFavorite ? ShadcnUi.Warning : ShadcnUi.TextPrimary, _selectedItem.IsFavorite);
-            _favBtn.Background = _selectedItem.IsFavorite ? ShadcnUi.Hex("#2B2312") : ShadcnUi.Elevated;
+            _favBtn.Content = LucideIcons.Create("star", 15, _selectedItem.IsFavorite ? ShadcnUi.Hex("#FDE047") : ShadcnUi.TextPrimary, _selectedItem.IsFavorite);
+            if (_selectedItem.IsFavorite)
+            {
+                _favBtn.Background = _config.EnableGlassmorphism ? ShadcnUi.Hex("#38FACC15") : ShadcnUi.Hex("#2B2312");
+                _favBtn.BorderBrush = _config.EnableGlassmorphism ? ShadcnUi.Hex("#80FACC15") : ShadcnUi.Hex("#52411B");
+            }
+            else
+            {
+                ShadcnUi.BindBrush(_favBtn, Control.BackgroundProperty, ShadcnUi.Elevated);
+                ShadcnUi.BindBrush(_favBtn, Control.BorderBrushProperty, ShadcnUi.Border);
+            }
 
             // Tags
             _inspectorTagsPanel.Children.Clear();
@@ -2494,14 +2655,18 @@ namespace LiteWall
             var t2 = ShadcnUi.CreateBadge(
                 isActive ? "Playing" : "Ready",
                 isActive ? ShadcnUi.SuccessSoft : ShadcnUi.AccentSoft,
-                isActive ? ShadcnUi.Success : ShadcnUi.Accent,
-                isActive ? ShadcnUi.Hex("#1E462C") : ShadcnUi.AccentBorder);
+                isActive ? ShadcnUi.Hex("#4ADE80") : ShadcnUi.Accent,
+                isActive ? ShadcnUi.Hex("#884ADE80") : ShadcnUi.AccentBorder);
             t2.Margin = new Thickness(0, 0, 6, 0);
             _inspectorTagsPanel.Children.Add(t2);
 
             if (_selectedItem.IsFavorite)
             {
-                _inspectorTagsPanel.Children.Add(ShadcnUi.CreateBadge("Favorite", ShadcnUi.Hex("#2B2312"), ShadcnUi.Warning, ShadcnUi.Hex("#52411B")));
+                _inspectorTagsPanel.Children.Add(ShadcnUi.CreateBadge(
+                    "Favorite",
+                    _config.EnableGlassmorphism ? ShadcnUi.Hex("#38FACC15") : ShadcnUi.Hex("#2B2312"),
+                    ShadcnUi.Hex("#FDE047"),
+                    _config.EnableGlassmorphism ? ShadcnUi.Hex("#80FACC15") : ShadcnUi.Hex("#52411B")));
             }
 
             _metaStatusText.Text = isActive ? "Active" : "Ready";
@@ -2745,8 +2910,8 @@ namespace LiteWall
             for (int i = 0; i < 3; i++)
             {
                 bool selected = ((int)_config.MonitorMode == i);
-                _modeOptionCards[i].BorderBrush = selected ? ShadcnUi.Accent : ShadcnUi.Border;
-                _modeOptionCards[i].Background = selected ? ShadcnUi.AccentSoft : ShadcnUi.Elevated;
+                ShadcnUi.BindBrush(_modeOptionCards[i], Border.BorderBrushProperty, selected ? ShadcnUi.Accent : ShadcnUi.Border);
+                ShadcnUi.BindBrush(_modeOptionCards[i], Border.BackgroundProperty, selected ? ShadcnUi.AccentSoft : ShadcnUi.Elevated);
                 _modeOptionDots[i].Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
             }
 
@@ -2775,8 +2940,6 @@ namespace LiteWall
                 var box = new Border
                 {
                     CornerRadius = new CornerRadius(10),
-                    Background = activeInMode ? ShadcnUi.AccentSoft : ShadcnUi.Card,
-                    BorderBrush = activeInMode ? ShadcnUi.Accent : ShadcnUi.Border,
                     BorderThickness = new Thickness(activeInMode ? 1.5 : 1),
                     Cursor = count > 1 ? Cursors.SizeAll : Cursors.Arrow,
                     ToolTip = count > 1
@@ -2784,6 +2947,8 @@ namespace LiteWall
                         : ("Display 1 (" + m.Bounds.Width + "×" + m.Bounds.Height + ")"),
                     Tag = slotIdx
                 };
+                ShadcnUi.BindBrush(box, Border.BackgroundProperty, activeInMode ? ShadcnUi.AccentSoft : ShadcnUi.Elevated);
+                ShadcnUi.BindBrush(box, Border.BorderBrushProperty, activeInMode ? ShadcnUi.Accent : ShadcnUi.Border);
 
                 var bs = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
                 bs.Children.Add(new TextBlock
@@ -2802,14 +2967,15 @@ namespace LiteWall
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Margin = new Thickness(0, 1, 0, 0)
                 });
-                bs.Children.Add(new TextBlock
+                var orientLbl = new TextBlock
                 {
                     Text = (showVertical ? "Portrait" : "Landscape") + (m.IsPrimary ? " • Main" : ""),
                     FontSize = 8.5,
-                    Foreground = activeInMode ? ShadcnUi.Accent : ShadcnUi.TextMuted,
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Margin = new Thickness(0, 2, 0, 0)
-                });
+                };
+                ShadcnUi.BindBrush(orientLbl, TextBlock.ForegroundProperty, activeInMode ? ShadcnUi.Accent : ShadcnUi.TextMuted);
+                bs.Children.Add(orientLbl);
                 box.Child = bs;
 
                 if (count > 1)
@@ -3090,8 +3256,8 @@ namespace LiteWall
 
                 var card = new Border
                 {
-                    Background = ShadcnUi.Hex("#F0121216"),
-                    BorderBrush = ShadcnUi.Accent,
+                    Background = ShadcnUi.Hex("#E810121A"),
+                    BorderBrush = ShadcnUi.ResolveBrush(ShadcnUi.Accent),
                     BorderThickness = new Thickness(2),
                     CornerRadius = new CornerRadius(14),
                     Padding = new Thickness(16, 12, 16, 12)
@@ -3111,7 +3277,7 @@ namespace LiteWall
                     Text = "Display " + displayNum + (m.IsPrimary ? " • Primary" : ""),
                     FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = ShadcnUi.Accent,
+                    Foreground = ShadcnUi.ResolveBrush(ShadcnUi.Accent),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     Margin = new Thickness(0, 2, 0, 0)
                 });
@@ -3164,8 +3330,14 @@ namespace LiteWall
 
         protected override void OnClosed(EventArgs e)
         {
+            try { SystemEvents.UserPreferenceChanged -= OnSystemPreferenceChanged; } catch { }
             CloseIdentifyOverlays();
             base.OnClosed(e);
+        }
+
+        private void OnSystemPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
+        {
+            Dispatcher.BeginInvoke(new Action(() => ApplyGlassmorphismVisuals(_config.EnableGlassmorphism)));
         }
 
         private void ApplySelectedWallpaper()
@@ -3369,53 +3541,210 @@ namespace LiteWall
             {
                 ShadcnUi.ApplyThemeResources(enable);
 
-                if (_windowChrome != null)
+                // Keep window root transparent so per-pixel alpha & rounded corners render cleanly
+                Background = Brushes.Transparent;
+                if (_glassNoiseLayer != null)
                 {
-                    _windowChrome.GlassFrameThickness = enable ? new Thickness(-1) : new Thickness(0);
+                    _glassNoiseLayer.Visibility = enable ? Visibility.Visible : Visibility.Collapsed;
+                }
+                if (_glassSheenLayer != null)
+                {
+                    _glassSheenLayer.Visibility = enable ? Visibility.Visible : Visibility.Collapsed;
                 }
 
-                Background = enable ? Brushes.Transparent : ShadcnUi.Bg;
-
-                _outerBorder.SetResourceReference(Border.BackgroundProperty, "SurfaceOuterBg");
+                _outerBorder.Background = Brushes.Transparent;
                 _outerBorder.SetResourceReference(Border.BorderBrushProperty, "SurfaceOuterBorder");
+                if (_glassTintLayer != null)
+                    _glassTintLayer.SetResourceReference(Border.BackgroundProperty, "SurfaceOuterBg");
                 _titleBar.SetResourceReference(Border.BackgroundProperty, "SurfaceTitleBar");
                 _titleBar.SetResourceReference(Border.BorderBrushProperty, "SurfaceDivider");
+                _titleBar.BorderThickness = new Thickness(0, 0, 0, enable ? 0.75 : 1);
                 _sidebarBorder.SetResourceReference(Border.BackgroundProperty, "SurfaceSidebar");
                 _sidebarBorder.SetResourceReference(Border.BorderBrushProperty, "SurfaceDivider");
+                _sidebarBorder.BorderThickness = new Thickness(0, 0, enable ? 0.75 : 1, 0);
+                if (_centerHost != null)
+                {
+                    _centerHost.SetResourceReference(Grid.BackgroundProperty, "SurfaceCenterBg");
+                }
                 if (_inspectorPanel != null)
                 {
                     _inspectorPanel.SetResourceReference(Border.BackgroundProperty, "SurfaceSidebar");
                     _inspectorPanel.SetResourceReference(Border.BorderBrushProperty, "SurfaceDivider");
+                    _inspectorPanel.BorderThickness = new Thickness(enable ? 0.75 : 1, 0, 0, 0);
                 }
 
                 if (_glassToggleBtn != null)
                 {
                     if (enable)
                     {
-                        _glassToggleBtn.Background = ShadcnUi.AccentSoft;
-                        _glassToggleBtn.BorderBrush = ShadcnUi.AccentBorder;
+                        ShadcnUi.BindBrush(_glassToggleBtn, Control.BackgroundProperty, ShadcnUi.AccentSoft);
+                        ShadcnUi.BindBrush(_glassToggleBtn, Control.BorderBrushProperty, ShadcnUi.AccentBorder);
                         SetButtonContent(_glassToggleBtn, "Glass", "sparkles", ShadcnUi.Accent);
                     }
                     else
                     {
-                        _glassToggleBtn.Background = ShadcnUi.Elevated;
-                        _glassToggleBtn.BorderBrush = ShadcnUi.Border;
+                        ShadcnUi.BindBrush(_glassToggleBtn, Control.BackgroundProperty, ShadcnUi.Elevated);
+                        ShadcnUi.BindBrush(_glassToggleBtn, Control.BorderBrushProperty, ShadcnUi.Border);
                         SetButtonContent(_glassToggleBtn, "Solid", "sparkles", ShadcnUi.TextSecondary);
                     }
                 }
 
-                IntPtr hwnd = new WindowInteropHelper(this).Handle;
-                if (hwnd != IntPtr.Zero)
+                // Refresh active nav, gallery, monitors & inspector tones so Glass/Solid palette stays cohesive
+                SwitchPage(_currentPage);
+                RebuildGalleryCards();
+                UpdateMonitorControlsState();
+                UpdateInspector();
+                RefreshDwmGlassRegion();
+                RefreshGlassBackdrop();
+            }
+            catch { }
+        }
+
+        public void RefreshGlassBackdrop()
+        {
+            if (_liveBackdropLayer == null || _liveBackdropRect == null) return;
+
+            if (!_config.EnableGlassmorphism)
+            {
+                _liveBackdropLayer.Visibility = Visibility.Collapsed;
+                _liveBackdropRect.Fill = null;
+                return;
+            }
+
+            // When Windows Transparency Effects are ON, native DWM Acrylic/BlurBehind blurs EVERYTHING
+            // (other windows + live wallpaper) natively on GPU, so no extra VisualBrush layer is needed.
+            if (Win32Interop.IsWindowsTransparencyEnabled())
+            {
+                _liveBackdropLayer.Visibility = Visibility.Collapsed;
+                _liveBackdropRect.Fill = null;
+                return;
+            }
+
+            // When Windows Transparency Effects are OFF, check if another app/tab is directly behind LiteWall.
+            // If another app is behind us, hide the wallpaper blur layer so the ACTUAL window behind LiteWall
+            // shows through adaptively instead of falsely showing the desktop wallpaper over another app.
+            try
+            {
+                IntPtr selfHwnd = new WindowInteropHelper(this).Handle;
+                if (selfHwnd != IntPtr.Zero && Win32Interop.IsAppWindowBehind(selfHwnd))
                 {
-                    var src = HwndSource.FromHwnd(hwnd);
+                    _liveBackdropLayer.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                double scaleX = 1.0, scaleY = 1.0;
+                var src = PresentationSource.FromVisual(this);
+                if (src != null && src.CompositionTarget != null)
+                {
+                    scaleX = src.CompositionTarget.TransformToDevice.M11;
+                    scaleY = src.CompositionTarget.TransformToDevice.M22;
+                }
+
+                double winW = ActualWidth > 0 ? ActualWidth : Width;
+                double winH = ActualHeight > 0 ? ActualHeight : Height;
+                double winL = WindowState == WindowState.Maximized ? SystemParameters.WorkArea.Left : Left;
+                double winT = WindowState == WindowState.Maximized ? SystemParameters.WorkArea.Top : Top;
+
+                double bleedPx = 64.0 * scaleX;
+                double rectLeftPx = winL * scaleX - bleedPx;
+                double rectTopPx = winT * scaleY - bleedPx;
+                double rectWidthPx = winW * scaleX + bleedPx * 2.0;
+                double rectHeightPx = winH * scaleY + bleedPx * 2.0;
+
+                WallpaperWindow wall = _getWallpaperHost != null ? _getWallpaperHost() : null;
+                if (wall != null && wall.VideoVisualRoot != null && wall.TargetBounds.Width > 0 && wall.TargetBounds.Height > 0)
+                {
+                    var tb = wall.TargetBounds;
+                    double u = (rectLeftPx - tb.Left) / tb.Width;
+                    double v = (rectTopPx - tb.Top) / tb.Height;
+                    double uw = rectWidthPx / tb.Width;
+                    double vh = rectHeightPx / tb.Height;
+
+                    var vb = _liveBackdropRect.Fill as VisualBrush;
+                    if (vb == null || !ReferenceEquals(vb.Visual, wall.VideoVisualRoot))
+                    {
+                        vb = new VisualBrush(wall.VideoVisualRoot)
+                        {
+                            Stretch = Stretch.Fill,
+                            ViewboxUnits = BrushMappingMode.RelativeToBoundingBox,
+                            TileMode = TileMode.None
+                        };
+                        RenderOptions.SetCachingHint(vb, CachingHint.Cache);
+                        _liveBackdropRect.Fill = vb;
+                    }
+                    vb.Viewbox = new Rect(u, v, uw, vh);
+                    _liveBackdropLayer.Visibility = Visibility.Visible;
+                    return;
+                }
+
+                // Fallback to static Windows desktop wallpaper blurred with Gaussian BlurEffect
+                string wallPath = Win32Interop.GetStaticDesktopWallpaperPath();
+                if (!string.IsNullOrEmpty(wallPath))
+                {
+                    if (_staticWallCache == null || !string.Equals(_staticWallCachePath, wallPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        var bmp = new BitmapImage();
+                        bmp.BeginInit();
+                        bmp.CacheOption = BitmapCacheOption.OnLoad;
+                        bmp.DecodePixelWidth = 640;
+                        bmp.UriSource = new Uri(wallPath, UriKind.Absolute);
+                        bmp.EndInit();
+                        bmp.Freeze();
+                        _staticWallCache = bmp;
+                        _staticWallCachePath = wallPath;
+                    }
+
+                    var screen = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+                    double u = (rectLeftPx - screen.Left) / Math.Max(1, screen.Width);
+                    double v = (rectTopPx - screen.Top) / Math.Max(1, screen.Height);
+                    double uw = rectWidthPx / Math.Max(1, screen.Width);
+                    double vh = rectHeightPx / Math.Max(1, screen.Height);
+
+                    var ib = _liveBackdropRect.Fill as ImageBrush;
+                    if (ib == null || !ReferenceEquals(ib.ImageSource, _staticWallCache))
+                    {
+                        ib = new ImageBrush(_staticWallCache)
+                        {
+                            Stretch = Stretch.UniformToFill,
+                            ViewboxUnits = BrushMappingMode.RelativeToBoundingBox
+                        };
+                        _liveBackdropRect.Fill = ib;
+                    }
+                    ib.Viewbox = new Rect(u, v, uw, vh);
+                    _liveBackdropLayer.Visibility = Visibility.Visible;
+                    return;
+                }
+
+                _liveBackdropLayer.Visibility = Visibility.Collapsed;
+            }
+            catch
+            {
+                _liveBackdropLayer.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void RefreshDwmGlassRegion()
+        {
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(this).Handle;
+                if (hwnd == IntPtr.Zero) return;
+
+                int pxW = 0, pxH = 0, radiusPx = 0;
+                if (_config.EnableGlassmorphism && WindowState != WindowState.Maximized && ActualWidth > 0 && ActualHeight > 0)
+                {
+                    double scaleX = 1.0, scaleY = 1.0;
+                    var src = PresentationSource.FromVisual(this);
                     if (src != null && src.CompositionTarget != null)
                     {
-                        src.CompositionTarget.BackgroundColor = enable
-                            ? Colors.Transparent
-                            : Color.FromRgb(9, 9, 11);
+                        scaleX = src.CompositionTarget.TransformToDevice.M11;
+                        scaleY = src.CompositionTarget.TransformToDevice.M22;
                     }
-                    Win32Interop.ApplyGlassmorphism(hwnd, enable);
+                    pxW = (int)Math.Round(ActualWidth * scaleX);
+                    pxH = (int)Math.Round(ActualHeight * scaleY);
+                    radiusPx = (int)Math.Round(12.0 * scaleX);
                 }
+                Win32Interop.ApplyGlassmorphism(hwnd, _config.EnableGlassmorphism, pxW, pxH, radiusPx);
             }
             catch { }
         }
@@ -3522,19 +3851,24 @@ namespace LiteWall
 
         private static void SetSidebarNavActive(Button btn, bool active)
         {
-            btn.Background = active ? ShadcnUi.AccentSoft : Brushes.Transparent;
+            if (active)
+                ShadcnUi.BindBrush(btn, Control.BackgroundProperty, ShadcnUi.AccentSoft);
+            else
+                btn.Background = Brushes.Transparent;
+
             var g = btn.Content as Grid;
             var tag = btn.Tag as object[];
             if (g != null && tag != null && tag.Length == 2)
             {
                 string iconName = (string)tag[0];
                 var tb = (TextBlock)tag[1];
-                tb.Foreground = active ? ShadcnUi.TextPrimary : ShadcnUi.TextSecondary;
+                ShadcnUi.BindBrush(tb, TextBlock.ForegroundProperty, active ? ShadcnUi.TextPrimary : ShadcnUi.TextSecondary);
                 tb.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
 
                 if (g.Children.Count > 0)
                 {
-                    var newIcon = (FrameworkElement)LucideIcons.Create(iconName, 16, active ? ShadcnUi.Accent : ShadcnUi.TextSecondary);
+                    var iconBrush = ShadcnUi.ResolveBrush(active ? ShadcnUi.Accent : ShadcnUi.TextSecondary);
+                    var newIcon = (FrameworkElement)LucideIcons.Create(iconName, 16, iconBrush);
                     newIcon.Margin = new Thickness(0, 0, 10, 0);
                     Grid.SetColumn(newIcon, 0);
                     g.Children.RemoveAt(0);
@@ -3571,18 +3905,19 @@ namespace LiteWall
             };
             if (!string.IsNullOrEmpty(lucideIcon))
             {
-                var ico = (FrameworkElement)LucideIcons.Create(lucideIcon, 14.5, fg);
+                var ico = (FrameworkElement)LucideIcons.Create(lucideIcon, 14.5, ShadcnUi.ResolveBrush(fg));
                 ico.Margin = new Thickness(0, 0, 7, 0);
                 stack.Children.Add(ico);
             }
-            stack.Children.Add(new TextBlock
+            var tb = new TextBlock
             {
                 Text = text,
                 FontSize = 12.5,
                 FontWeight = FontWeights.Medium,
-                Foreground = fg,
                 VerticalAlignment = VerticalAlignment.Center
-            });
+            };
+            ShadcnUi.BindBrush(tb, TextBlock.ForegroundProperty, fg);
+            stack.Children.Add(tb);
             btn.Content = stack;
         }
 
@@ -3623,12 +3958,26 @@ namespace LiteWall
 
         private static Border CreateDivider(double topMargin)
         {
-            return new Border
+            var d = new Border
             {
-                Height = 1,
-                Background = ShadcnUi.Border,
+                Height = 0.75,
+                SnapsToDevicePixels = true,
                 Margin = new Thickness(0, topMargin, 0, 0)
             };
+            d.SetResourceReference(Border.BackgroundProperty, "SurfaceDivider");
+            return d;
+        }
+
+        private static Border CreateMenuDivider(double topMargin, double bottomMargin)
+        {
+            var d = new Border
+            {
+                Height = 0.75,
+                SnapsToDevicePixels = true,
+                Margin = new Thickness(6, topMargin, 6, bottomMargin)
+            };
+            d.SetResourceReference(Border.BackgroundProperty, "SurfaceDivider");
+            return d;
         }
 
         private static Grid CreateSwitchRow(string title, string subtitle, CheckBox sw, double topMargin = 0)
@@ -3671,7 +4020,7 @@ namespace LiteWall
                 Orientation = Orientation.Horizontal,
                 Margin = new Thickness(0, row == 0 ? 0 : 8, 6, 0)
             };
-            var ico = (FrameworkElement)LucideIcons.Create(lucideIcon, 13, ShadcnUi.Accent);
+            var ico = (FrameworkElement)LucideIcons.Create(lucideIcon, 13, ShadcnUi.ResolveBrush(ShadcnUi.Accent));
             ico.Margin = new Thickness(0, 0, 6, 0);
             sp.Children.Add(ico);
 
@@ -3742,9 +4091,10 @@ namespace LiteWall
             Width = 420;
             SizeToContent = SizeToContent.Height;
             WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
             ResizeMode = ResizeMode.NoResize;
             ShowInTaskbar = false;
-            Background = ShadcnUi.Card;
+            Background = Brushes.Transparent;
             Foreground = ShadcnUi.TextPrimary;
             FontFamily = ShadcnUi.GetAppFontFamily();
 
@@ -3760,12 +4110,12 @@ namespace LiteWall
 
             var outer = new Border
             {
-                Background = ShadcnUi.Card,
-                BorderBrush = ShadcnUi.BorderHover,
+                Background = ShadcnUi.Hex("#DB0B0D14"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(12),
                 Padding = new Thickness(20)
             };
+            ShadcnUi.BindBrush(outer, Border.BorderBrushProperty, ShadcnUi.BorderHover);
 
             var root = new StackPanel();
 
@@ -3779,13 +4129,13 @@ namespace LiteWall
                 Width = 34,
                 Height = 34,
                 CornerRadius = new CornerRadius(9),
-                Background = ShadcnUi.AccentSoft,
-                BorderBrush = ShadcnUi.AccentBorder,
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 0, 12, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = LucideIcons.Create("zap", 16, ShadcnUi.Accent)
+                Child = LucideIcons.Create("zap", 16, ShadcnUi.ResolveBrush(ShadcnUi.Accent))
             };
+            ShadcnUi.BindBrush(iconBadge, Border.BackgroundProperty, ShadcnUi.AccentSoft);
+            ShadcnUi.BindBrush(iconBadge, Border.BorderBrushProperty, ShadcnUi.AccentBorder);
             Grid.SetColumn(iconBadge, 0);
             header.Children.Add(iconBadge);
 
@@ -3813,9 +4163,9 @@ namespace LiteWall
                 Text = "0%",
                 FontSize = 18,
                 FontWeight = FontWeights.Bold,
-                Foreground = ShadcnUi.Accent,
                 VerticalAlignment = VerticalAlignment.Center
             };
+            ShadcnUi.BindBrush(_percentText, TextBlock.ForegroundProperty, ShadcnUi.Accent);
             Grid.SetColumn(_percentText, 2);
             header.Children.Add(_percentText);
 
@@ -3825,20 +4175,20 @@ namespace LiteWall
             {
                 Height = 10,
                 CornerRadius = new CornerRadius(5),
-                Background = ShadcnUi.Elevated,
-                BorderBrush = ShadcnUi.Border,
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 16, 0, 10),
                 ClipToBounds = true
             };
+            ShadcnUi.BindBrush(_barTrack, Border.BackgroundProperty, ShadcnUi.Elevated);
+            ShadcnUi.BindBrush(_barTrack, Border.BorderBrushProperty, ShadcnUi.Border);
 
             _barFill = new Border
             {
                 Width = 0,
                 HorizontalAlignment = HorizontalAlignment.Left,
-                CornerRadius = new CornerRadius(4),
-                Background = ShadcnUi.Accent
+                CornerRadius = new CornerRadius(4)
             };
+            ShadcnUi.BindBrush(_barFill, Border.BackgroundProperty, ShadcnUi.Accent);
             _barTrack.Child = _barFill;
             _barTrack.SizeChanged += (s, e) => RefreshBarWidth();
             root.Children.Add(_barTrack);

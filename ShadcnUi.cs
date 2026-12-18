@@ -19,24 +19,24 @@ namespace LiteWall
     /// </summary>
     public static class ShadcnUi
     {
-        // shadcn Zinc Dark + LiteWall Violet tokens
+        // shadcn Zinc Dark + LiteWall Violet static token identities (mapped dynamically via Application.Resources for live Glass <-> Solid switching)
         public static readonly SolidColorBrush Bg = Hex("#09090B");            // zinc-950
         public static readonly SolidColorBrush Sidebar = Hex("#0C0C0F");       // sidebar surface
         public static readonly SolidColorBrush Card = Hex("#121216");          // card surface
-        public static readonly SolidColorBrush Elevated = Hex("#18181B");      // zinc-900
+        public static readonly SolidColorBrush Elevated = Hex("#18181B");      // zinc-900 / frosted chip
         public static readonly SolidColorBrush MutedBg = Hex("#1F1F23");       // muted chip/hover
-        public static readonly SolidColorBrush Border = Hex("#27272A");        // zinc-800
+        public static readonly SolidColorBrush Border = Hex("#27272A");        // zinc-800 / hairline
         public static readonly SolidColorBrush BorderHover = Hex("#3F3F46");   // zinc-700
 
         public static readonly SolidColorBrush TextPrimary = Hex("#FAFAFA");   // zinc-50
         public static readonly SolidColorBrush TextSecondary = Hex("#A1A1AA"); // zinc-400
         public static readonly SolidColorBrush TextMuted = Hex("#71717A");     // zinc-500
 
-        public static readonly SolidColorBrush Accent = Hex("#8B5CF6");        // violet-500 (matches purple icon)
-        public static readonly SolidColorBrush AccentDark = Hex("#7C3AED");    // violet-600
+        public static readonly SolidColorBrush Accent = Hex("#8B5CF6");        // violet-500 (Solid) / platinum white (Glass)
+        public static readonly SolidColorBrush AccentDark = Hex("#7C3AED");    // violet-600 (Solid) / frosted white glass (Glass)
         public static readonly SolidColorBrush AccentHover = Hex("#9D6BFF");
-        public static readonly SolidColorBrush AccentSoft = Hex("#221938");    // violet tint bg
-        public static readonly SolidColorBrush AccentBorder = Hex("#4C3285");  // violet tint border
+        public static readonly SolidColorBrush AccentSoft = Hex("#221938");    // violet tint (Solid) / subtle frosted glass (Glass)
+        public static readonly SolidColorBrush AccentBorder = Hex("#4C3285");  // violet border (Solid) / hairline glass (Glass)
 
         public static readonly SolidColorBrush Success = Hex("#22C55E");
         public static readonly SolidColorBrush SuccessSoft = Hex("#132A1C");
@@ -46,13 +46,101 @@ namespace LiteWall
         public static readonly SolidColorBrush DestructiveText = Hex("#FCA5A5");
 
         private static FontFamily _dmSansFamily;
+        private static ImageBrush _glassNoiseBrush;
         private static readonly Dictionary<string, BitmapImage> _embeddedImages =
             new Dictionary<string, BitmapImage>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Generates a lightweight cached 128x128 monochrome frosted-glass micro-grain tile brush (15% opacity).
+        /// </summary>
+        public static ImageBrush GetGlassNoiseBrush()
+        {
+            if (_glassNoiseBrush != null) return _glassNoiseBrush;
+            try
+            {
+                const int size = 128;
+                var wb = new WriteableBitmap(size, size, 96, 96, PixelFormats.Bgra32, null);
+                var pixels = new byte[size * size * 4];
+                var rng = new Random(1337);
+                for (int i = 0; i < pixels.Length; i += 4)
+                {
+                    byte lum = (byte)(rng.Next(0, 2) == 0 ? rng.Next(185, 255) : rng.Next(0, 60));
+                    byte alpha = (byte)rng.Next(18, 62); // subtle grain variation
+                    pixels[i] = lum;
+                    pixels[i + 1] = lum;
+                    pixels[i + 2] = lum;
+                    pixels[i + 3] = alpha;
+                }
+                wb.WritePixels(new Int32Rect(0, 0, size, size), pixels, size * 4, 0);
+                wb.Freeze();
+
+                var brush = new ImageBrush(wb)
+                {
+                    TileMode = TileMode.Tile,
+                    Viewport = new Rect(0, 0, size, size),
+                    ViewportUnits = BrushMappingMode.Absolute,
+                    Stretch = Stretch.None,
+                    Opacity = 0.15
+                };
+                brush.Freeze();
+                _glassNoiseBrush = brush;
+                return _glassNoiseBrush;
+            }
+            catch
+            {
+                return null;
+            }
+        }
 
         public static SolidColorBrush Hex(string hex)
         {
             var b = (SolidColorBrush)new BrushConverter().ConvertFromString(hex);
             b.Freeze();
+            return b;
+        }
+
+        private static Color ParseColor(string hex)
+        {
+            return (Color)ColorConverter.ConvertFromString(hex);
+        }
+
+        public static string GetDynamicResourceKey(Brush b)
+        {
+            if (b == null) return null;
+            if (ReferenceEquals(b, Accent)) return "ThemeAccent";
+            if (ReferenceEquals(b, AccentDark)) return "ThemeAccentDark";
+            if (ReferenceEquals(b, AccentHover)) return "ThemeAccentHover";
+            if (ReferenceEquals(b, AccentSoft)) return "ThemeAccentSoft";
+            if (ReferenceEquals(b, AccentBorder)) return "ThemeAccentBorder";
+            if (ReferenceEquals(b, Elevated)) return "ThemeElevated";
+            if (ReferenceEquals(b, MutedBg)) return "ThemeMutedBg";
+            if (ReferenceEquals(b, Border)) return "ThemeBorder";
+            if (ReferenceEquals(b, BorderHover)) return "ThemeBorderHover";
+            if (ReferenceEquals(b, TextSecondary)) return "ThemeTextSecondary";
+            if (ReferenceEquals(b, TextMuted)) return "ThemeTextMuted";
+            if (ReferenceEquals(b, SuccessSoft)) return "ThemeSuccessSoft";
+            if (ReferenceEquals(b, DestructiveSoft)) return "ThemeDestructiveSoft";
+            return null;
+        }
+
+        public static void BindBrush(FrameworkElement fe, DependencyProperty dp, Brush b)
+        {
+            if (fe == null || dp == null) return;
+            string key = GetDynamicResourceKey(b);
+            if (key != null)
+                fe.SetResourceReference(dp, key);
+            else
+                fe.SetValue(dp, b);
+        }
+
+        public static Brush ResolveBrush(Brush b)
+        {
+            string key = GetDynamicResourceKey(b);
+            if (key != null && Application.Current != null && Application.Current.Resources.Contains(key))
+            {
+                var found = Application.Current.Resources[key] as Brush;
+                if (found != null) return found;
+            }
             return b;
         }
 
@@ -167,7 +255,7 @@ namespace LiteWall
 
             if (!string.IsNullOrEmpty(lucideIcon))
             {
-                var ico = LucideIcons.Create(lucideIcon, iconSize, fg);
+                var ico = LucideIcons.Create(lucideIcon, iconSize, ResolveBrush(fg));
                 if (!string.IsNullOrEmpty(text))
                     ((FrameworkElement)ico).Margin = new Thickness(0, 0, 7, 0);
                 stack.Children.Add(ico);
@@ -175,27 +263,28 @@ namespace LiteWall
 
             if (!string.IsNullOrEmpty(text))
             {
-                stack.Children.Add(new TextBlock
+                var tb = new TextBlock
                 {
                     Text = text,
                     FontSize = 12.5,
                     FontWeight = FontWeights.Medium,
-                    Foreground = fg,
                     VerticalAlignment = VerticalAlignment.Center
-                });
+                };
+                BindBrush(tb, TextBlock.ForegroundProperty, fg);
+                stack.Children.Add(tb);
             }
 
             var btn = new Button
             {
                 Content = stack,
                 Height = height,
-                Background = bg,
-                Foreground = fg,
-                BorderBrush = borderBrush ?? Brushes.Transparent,
                 BorderThickness = new Thickness(borderBrush != null ? 1 : 0),
                 Padding = new Thickness(14, 0, 14, 0),
                 Cursor = Cursors.Hand
             };
+            BindBrush(btn, Control.BackgroundProperty, bg);
+            BindBrush(btn, Control.ForegroundProperty, fg);
+            BindBrush(btn, Control.BorderBrushProperty, borderBrush ?? Brushes.Transparent);
             btn.Template = BuildButtonTemplate(radius, hoverBg);
             return btn;
         }
@@ -213,15 +302,15 @@ namespace LiteWall
         {
             var btn = new Button
             {
-                Content = LucideIcons.Create(lucideIcon, iconSize, fg, filled),
+                Content = LucideIcons.Create(lucideIcon, iconSize, ResolveBrush(fg), filled),
                 Width = size,
                 Height = size,
-                Background = bg,
-                Foreground = fg,
-                BorderBrush = borderBrush ?? Brushes.Transparent,
                 BorderThickness = new Thickness(borderBrush != null ? 1 : 0),
                 Cursor = Cursors.Hand
             };
+            BindBrush(btn, Control.BackgroundProperty, bg);
+            BindBrush(btn, Control.ForegroundProperty, fg);
+            BindBrush(btn, Control.BorderBrushProperty, borderBrush ?? Brushes.Transparent);
             btn.Template = BuildButtonTemplate(radius, hoverBg);
             return btn;
         }
@@ -244,7 +333,11 @@ namespace LiteWall
             template.VisualTree = bd;
 
             var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            hover.Setters.Add(new Setter(WpfBorder.BackgroundProperty, hoverBg, "bd"));
+            string hoverKey = GetDynamicResourceKey(hoverBg);
+            if (hoverKey != null)
+                hover.Setters.Add(new Setter(WpfBorder.BackgroundProperty, new DynamicResourceExtension(hoverKey), "bd"));
+            else
+                hover.Setters.Add(new Setter(WpfBorder.BackgroundProperty, hoverBg, "bd"));
             template.Triggers.Add(hover);
 
             var disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
@@ -265,8 +358,8 @@ namespace LiteWall
             track.SetValue(WpfBorder.WidthProperty, 40.0);
             track.SetValue(WpfBorder.HeightProperty, 22.0);
             track.SetValue(WpfBorder.CornerRadiusProperty, new CornerRadius(11));
-            track.SetValue(WpfBorder.BackgroundProperty, Border);
-            track.SetValue(WpfBorder.BorderBrushProperty, BorderHover);
+            track.SetValue(WpfBorder.BackgroundProperty, new DynamicResourceExtension("ThemeBorder"));
+            track.SetValue(WpfBorder.BorderBrushProperty, new DynamicResourceExtension("ThemeBorderHover"));
             track.SetValue(WpfBorder.BorderThicknessProperty, new Thickness(1));
             track.SetValue(WpfBorder.PaddingProperty, new Thickness(2));
 
@@ -282,8 +375,8 @@ namespace LiteWall
             template.VisualTree = track;
 
             var checkedTrigger = new Trigger { Property = ToggleButton.IsCheckedProperty, Value = true };
-            checkedTrigger.Setters.Add(new Setter(WpfBorder.BackgroundProperty, Accent, "track"));
-            checkedTrigger.Setters.Add(new Setter(WpfBorder.BorderBrushProperty, Accent, "track"));
+            checkedTrigger.Setters.Add(new Setter(WpfBorder.BackgroundProperty, new DynamicResourceExtension("ThemeAccent"), "track"));
+            checkedTrigger.Setters.Add(new Setter(WpfBorder.BorderBrushProperty, new DynamicResourceExtension("ThemeAccent"), "track"));
             checkedTrigger.Setters.Add(new Setter(WpfBorder.HorizontalAlignmentProperty, HorizontalAlignment.Right, "thumb"));
             template.Triggers.Add(checkedTrigger);
 
@@ -335,11 +428,11 @@ namespace LiteWall
             itemTemplate.VisualTree = itemBd;
 
             var itemHover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            itemHover.Setters.Add(new Setter(WpfBorder.BackgroundProperty, Border, "ibd"));
+            itemHover.Setters.Add(new Setter(WpfBorder.BackgroundProperty, new DynamicResourceExtension("ThemeMutedBg"), "ibd"));
             itemTemplate.Triggers.Add(itemHover);
 
             var itemSelected = new Trigger { Property = ComboBoxItem.IsSelectedProperty, Value = true };
-            itemSelected.Setters.Add(new Setter(WpfBorder.BackgroundProperty, AccentSoft, "ibd"));
+            itemSelected.Setters.Add(new Setter(WpfBorder.BackgroundProperty, new DynamicResourceExtension("ThemeAccentSoft"), "ibd"));
             itemSelected.Setters.Add(new Setter(Control.ForegroundProperty, TextPrimary));
             itemTemplate.Triggers.Add(itemSelected);
 
@@ -361,8 +454,8 @@ namespace LiteWall
             var toggleTemplate = new ControlTemplate(typeof(ToggleButton));
             var tBd = new FrameworkElementFactory(typeof(WpfBorder), "tbd");
             tBd.SetValue(WpfBorder.CornerRadiusProperty, new CornerRadius(8));
-            tBd.SetValue(WpfBorder.BackgroundProperty, Elevated);
-            tBd.SetValue(WpfBorder.BorderBrushProperty, Border);
+            tBd.SetValue(WpfBorder.BackgroundProperty, new DynamicResourceExtension("ThemeElevated"));
+            tBd.SetValue(WpfBorder.BorderBrushProperty, new DynamicResourceExtension("ThemeBorder"));
             tBd.SetValue(WpfBorder.BorderThicknessProperty, new Thickness(1));
             var tGrid = new FrameworkElementFactory(typeof(Grid));
             var chev = new FrameworkElementFactory(typeof(System.Windows.Shapes.Path));
@@ -379,7 +472,7 @@ namespace LiteWall
             toggleTemplate.VisualTree = tBd;
 
             var tHover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-            tHover.Setters.Add(new Setter(WpfBorder.BorderBrushProperty, BorderHover, "tbd"));
+            tHover.Setters.Add(new Setter(WpfBorder.BorderBrushProperty, new DynamicResourceExtension("ThemeBorderHover"), "tbd"));
             toggleTemplate.Triggers.Add(tHover);
 
             toggleBtn.SetValue(Control.TemplateProperty, toggleTemplate);
@@ -406,8 +499,8 @@ namespace LiteWall
             popup.SetValue(Popup.VerticalOffsetProperty, 4.0);
 
             var dropBd = new FrameworkElementFactory(typeof(WpfBorder));
-            dropBd.SetValue(WpfBorder.BackgroundProperty, Elevated);
-            dropBd.SetValue(WpfBorder.BorderBrushProperty, Border);
+            dropBd.SetValue(WpfBorder.BackgroundProperty, Hex("#EB11131C"));
+            dropBd.SetValue(WpfBorder.BorderBrushProperty, new DynamicResourceExtension("ThemeBorder"));
             dropBd.SetValue(WpfBorder.BorderThicknessProperty, new Thickness(1));
             dropBd.SetValue(WpfBorder.CornerRadiusProperty, new CornerRadius(8));
             dropBd.SetValue(WpfBorder.PaddingProperty, new Thickness(0, 4, 0, 4));
@@ -503,14 +596,31 @@ namespace LiteWall
 
             if (glass)
             {
+                // Clean, vibrant, light-accent frosted glass palette over a 25% black high-blur base
+                // Zero dark container fills, zero purple accents (except app logo).
+                app.Resources["ThemeAccent"] = Hex("#38BDF8");          // bright sky-cyan highlight
+                app.Resources["ThemeAccentDark"] = Hex("#28FFFFFF");    // bright translucent white glass button
+                app.Resources["ThemeAccentHover"] = Hex("#45FFFFFF");   // bright hover
+                app.Resources["ThemeAccentSoft"] = Hex("#1FFFFFFF");    // clean light glass pill
+                app.Resources["ThemeAccentBorder"] = Hex("#52FFFFFF");  // crisp light specular rim
+                app.Resources["ThemeElevated"] = Hex("#14FFFFFF");      // NO black fill: light translucent glass
+                app.Resources["ThemeMutedBg"] = Hex("#28FFFFFF");       // light hover glass
+                app.Resources["ThemeBorder"] = Hex("#2EFFFFFF");        // thin bright hairline
+                app.Resources["ThemeBorderHover"] = Hex("#58FFFFFF");
+                app.Resources["ThemeTextSecondary"] = Hex("#E4E4E7");
+                app.Resources["ThemeTextMuted"] = Hex("#CBD5E1");
+                app.Resources["ThemeSuccessSoft"] = Hex("#4522C55E");   // bright emerald glass
+                app.Resources["ThemeDestructiveSoft"] = Hex("#36F87171"); // bright coral-red glass
+
+                // Base: pure black at 70% opacity (#B3000000) with high blur + 15% frosted micro-noise
                 var outerBg = new LinearGradientBrush
                 {
                     StartPoint = new Point(0, 0),
                     EndPoint = new Point(1, 1)
                 };
-                outerBg.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#26FFFFFF"), 0.0));
-                outerBg.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#1210141E"), 0.45));
-                outerBg.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#220A0C14"), 1.0));
+                outerBg.GradientStops.Add(new GradientStop(ParseColor("#B3000000"), 0.0)); // 70% black base
+                outerBg.GradientStops.Add(new GradientStop(ParseColor("#B8020408"), 0.5)); // 72% black base
+                outerBg.GradientStops.Add(new GradientStop(ParseColor("#BD000000"), 1.0)); // 74% black base
                 outerBg.Freeze();
 
                 var outerBorder = new LinearGradientBrush
@@ -518,34 +628,54 @@ namespace LiteWall
                     StartPoint = new Point(0, 0),
                     EndPoint = new Point(1, 1)
                 };
-                outerBorder.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#99FFFFFF"), 0.0));
-                outerBorder.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#38FFFFFF"), 0.5));
-                outerBorder.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#66FFFFFF"), 1.0));
+                outerBorder.GradientStops.Add(new GradientStop(ParseColor("#85FFFFFF"), 0.0));
+                outerBorder.GradientStops.Add(new GradientStop(ParseColor("#26FFFFFF"), 0.5));
+                outerBorder.GradientStops.Add(new GradientStop(ParseColor("#55FFFFFF"), 1.0));
                 outerBorder.Freeze();
 
+                // Cards: NO black fill — clean light frosted glass (#14FFFFFF -> #0AFFFFFF) with crisp border
                 var cardBg = new LinearGradientBrush
                 {
                     StartPoint = new Point(0, 0),
                     EndPoint = new Point(1, 1)
                 };
-                cardBg.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#36181C2A"), 0.0));
-                cardBg.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#240E111B"), 1.0));
+                cardBg.GradientStops.Add(new GradientStop(ParseColor("#1AFFFFFF"), 0.0));
+                cardBg.GradientStops.Add(new GradientStop(ParseColor("#0DFFFFFF"), 1.0));
                 cardBg.Freeze();
 
                 app.Resources["SurfaceOuterBg"] = outerBg;
                 app.Resources["SurfaceOuterBorder"] = outerBorder;
-                app.Resources["SurfaceTitleBar"] = Hex("#2410131E");
-                app.Resources["SurfaceSidebar"] = Hex("#2C0D101A");
+                app.Resources["SurfaceTitleBar"] = Brushes.Transparent; // seamless 25% black base
+                app.Resources["SurfaceSidebar"] = Brushes.Transparent;  // seamless 25% black base
+                app.Resources["SurfaceCenterBg"] = Brushes.Transparent;
+                app.Resources["SurfaceWell"] = Hex("#12FFFFFF");        // light glass well (no black fill)
                 app.Resources["SurfaceCard"] = cardBg;
-                app.Resources["SurfaceBorder"] = Hex("#42FFFFFF");
-                app.Resources["SurfaceDivider"] = Hex("#28FFFFFF");
+                app.Resources["SurfaceBorder"] = Hex("#2BFFFFFF");      // crisp thin white glass border
+                app.Resources["SurfaceDivider"] = Hex("#20FFFFFF");     // razor-thin elegant panel divider
             }
             else
             {
+                // Original Shadcn Zinc Dark + Violet theme
+                app.Resources["ThemeAccent"] = Accent;
+                app.Resources["ThemeAccentDark"] = AccentDark;
+                app.Resources["ThemeAccentHover"] = AccentHover;
+                app.Resources["ThemeAccentSoft"] = AccentSoft;
+                app.Resources["ThemeAccentBorder"] = AccentBorder;
+                app.Resources["ThemeElevated"] = Elevated;
+                app.Resources["ThemeMutedBg"] = MutedBg;
+                app.Resources["ThemeBorder"] = Border;
+                app.Resources["ThemeBorderHover"] = BorderHover;
+                app.Resources["ThemeTextSecondary"] = TextSecondary;
+                app.Resources["ThemeTextMuted"] = TextMuted;
+                app.Resources["ThemeSuccessSoft"] = SuccessSoft;
+                app.Resources["ThemeDestructiveSoft"] = DestructiveSoft;
+
                 app.Resources["SurfaceOuterBg"] = Bg;
                 app.Resources["SurfaceOuterBorder"] = Border;
                 app.Resources["SurfaceTitleBar"] = Sidebar;
                 app.Resources["SurfaceSidebar"] = Sidebar;
+                app.Resources["SurfaceCenterBg"] = Bg;
+                app.Resources["SurfaceWell"] = Bg;
                 app.Resources["SurfaceCard"] = Card;
                 app.Resources["SurfaceBorder"] = Border;
                 app.Resources["SurfaceDivider"] = Border;
@@ -575,21 +705,24 @@ namespace LiteWall
 
         public static WpfBorder CreateBadge(string text, Brush bg, Brush fg, Brush border = null)
         {
-            return new WpfBorder
+            var tb = new TextBlock
             {
-                Background = bg,
-                BorderBrush = border ?? Brushes.Transparent,
+                Text = text,
+                FontSize = 10.5,
+                FontWeight = FontWeights.Medium
+            };
+            BindBrush(tb, TextBlock.ForegroundProperty, fg);
+
+            var bd = new WpfBorder
+            {
                 BorderThickness = new Thickness(border != null ? 1 : 0),
                 CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(8, 3, 8, 3),
-                Child = new TextBlock
-                {
-                    Text = text,
-                    FontSize = 10.5,
-                    FontWeight = FontWeights.Medium,
-                    Foreground = fg
-                }
+                Child = tb
             };
+            BindBrush(bd, WpfBorder.BackgroundProperty, bg);
+            BindBrush(bd, WpfBorder.BorderBrushProperty, border ?? Brushes.Transparent);
+            return bd;
         }
     }
 }

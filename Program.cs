@@ -65,8 +65,26 @@ namespace LiteWall
         private string _lastStatusLabel = "Ready";
         private bool _lastIsPlaying = false;
 
+        private static LiteWallApp _instance;
+        private static readonly object _eventLogLock = new object();
+        private static readonly Queue<string> _sessionEvents = new Queue<string>();
+        private const int MaxSessionEvents = 45;
+
+        public static void LogEvent(string category, string message)
+        {
+            if (string.IsNullOrEmpty(message)) return;
+            string line = string.Format("[{0:HH:mm:ss}] [{1}] {2}", DateTime.Now, category ?? "App", message);
+            lock (_eventLogLock)
+            {
+                _sessionEvents.Enqueue(line);
+                while (_sessionEvents.Count > MaxSessionEvents)
+                    _sessionEvents.Dequeue();
+            }
+        }
+
         public LiteWallApp(bool startMinimized)
         {
+            _instance = this;
             _startMinimized = startMinimized;
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             DispatcherUnhandledException += OnDispatcherUnhandledException;
@@ -79,6 +97,12 @@ namespace LiteWall
             _config = ConfigManager.Load();
             _library = LibraryManager.Load(_config.VideoPath);
             _wmpAvailable = Win32Interop.IsWindowsMediaPlayerAvailable();
+            LogEvent("Startup", string.Format("v{0} | {1} | WMP={2} | Glass={3} | WinTransparency={4}",
+                System.Reflection.Assembly.GetExecutingAssembly().GetName().Version,
+                GetWindowsFriendlyVersion(),
+                _wmpAvailable,
+                _config.EnableGlassmorphism,
+                Win32Interop.IsWindowsTransparencyEnabled()));
 
             // Create wallpaper window(s) (kept hidden until a video is loaded so original wallpaper stays visible)
             RebuildWallpaperHosts(reloadVideo: false);
@@ -642,12 +666,17 @@ namespace LiteWall
 
         private void UpdateStatusUi(string statusLabel, bool playing)
         {
+            if (!string.Equals(_lastStatusLabel, statusLabel, StringComparison.Ordinal))
+            {
+                LogEvent("State", statusLabel + " (playing=" + playing + ")");
+            }
             _lastStatusLabel = statusLabel;
             _lastIsPlaying = playing;
 
             if (_controlPanel != null)
             {
                 _controlPanel.UpdateStatus(statusLabel, playing, _autoPaused && !_manualPaused, _manualPaused);
+                _controlPanel.RefreshGlassBackdrop();
             }
 
             if (_trayStatusItem != null)
@@ -996,7 +1025,8 @@ namespace LiteWall
                     ToggleManualPause,
                     OptimizeCurrentVideo,
                     RequestUninstall,
-                    RequestExit);
+                    RequestExit,
+                    GetPrimaryWallpaperHost);
                 _controlPanel.Closed += (s, e) =>
                 {
                     _controlPanel = null;
@@ -1023,6 +1053,17 @@ namespace LiteWall
                 _controlPanel.Topmost = false;
                 _controlPanel.Focus();
             }
+        }
+
+        private WallpaperWindow GetPrimaryWallpaperHost()
+        {
+            for (int i = 0; i < _wallpapers.Count; i++)
+            {
+                var w = _wallpapers[i];
+                if (w != null && !w.IsClosed && w.HasMedia && !w.IsVramUnloaded && w.IsVisible)
+                    return w;
+            }
+            return null;
         }
 
         private void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
@@ -1214,6 +1255,38 @@ namespace LiteWall
             return Environment.OSVersion.ToString();
         }
 
+        private static string GetGpuDisplayNames()
+        {
+            var names = new List<string>();
+            try
+            {
+                using (var baseKey = Registry.LocalMachine.OpenSubKey(
+                    @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
+                {
+                    if (baseKey != null)
+                    {
+                        foreach (var sub in baseKey.GetSubKeyNames())
+                        {
+                            if (sub.Length != 4) continue;
+                            try
+                            {
+                                using (var sk = baseKey.OpenSubKey(sub))
+                                {
+                                    if (sk == null) continue;
+                                    string desc = sk.GetValue("DriverDesc") as string;
+                                    if (!string.IsNullOrWhiteSpace(desc) && !names.Contains(desc))
+                                        names.Add(desc.Trim());
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return names.Count > 0 ? string.Join(" | ", names.ToArray()) : "(unknown)";
+        }
+
         public static string BuildDiagnosticReport(string source, Exception ex)
         {
             var sb = new StringBuilder();
@@ -1223,6 +1296,7 @@ namespace LiteWall
             sb.AppendLine("Source       : " + (source ?? "UserReport"));
             sb.AppendLine("Version      : " + System.Reflection.Assembly.GetExecutingAssembly().GetName().Version);
             sb.AppendLine("OS           : " + GetWindowsFriendlyVersion());
+            sb.AppendLine("GPU          : " + GetGpuDisplayNames());
             sb.AppendLine("Architecture : 64-bit OS=" + Environment.Is64BitOperatingSystem + ", 64-bit Process=" + Environment.Is64BitProcess);
             sb.AppendLine(".NET CLR     : " + Environment.Version);
             sb.AppendLine("WMP Ready    : " + Win32Interop.IsWindowsMediaPlayerAvailable());
@@ -1230,13 +1304,49 @@ namespace LiteWall
             try
             {
                 var cfg = ConfigManager.Load();
-                sb.AppendLine("Monitor Mode : " + cfg.MonitorMode + " (Render=" + cfg.RenderMode + ", FreeVRAM=" + cfg.FreeVramOnPause + ", AutoPause=" + cfg.AutoPause + ")");
+                sb.AppendLine("Monitor Mode : " + cfg.MonitorMode + " (Render=" + cfg.RenderMode + ", FreeVRAM=" + cfg.FreeVramOnPause + ", AutoPause=" + cfg.AutoPause + ", Glass=" + cfg.EnableGlassmorphism + ", WinTransparency=" + Win32Interop.IsWindowsTransparencyEnabled() + ")");
+                if (!string.IsNullOrEmpty(cfg.VideoPath))
+                {
+                    bool exists = File.Exists(cfg.VideoPath);
+                    string vidMeta = Path.GetFileName(cfg.VideoPath) + " (exists=" + exists;
+                    if (exists)
+                    {
+                        try
+                        {
+                            var fi = new FileInfo(cfg.VideoPath);
+                            vidMeta += ", " + (fi.Length / (1024.0 * 1024.0)).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " MB";
+                            int vw, vh;
+                            if (Win32Interop.TryGetVideoResolution(cfg.VideoPath, out vw, out vh))
+                                vidMeta += ", " + vw + "x" + vh;
+                        }
+                        catch { }
+                    }
+                    vidMeta += ")";
+                    sb.AppendLine("Active Video : " + vidMeta);
+                }
+                else
+                {
+                    sb.AppendLine("Active Video : (none)");
+                }
             }
             catch { }
             try
             {
                 var mons = Win32Interop.GetActiveMonitors(AppConfig.MaxMonitors);
                 sb.AppendLine("Monitors     : " + string.Join(" | ", mons.Select(m => m.DisplaySummary)));
+            }
+            catch { }
+            try
+            {
+                var inst = _instance;
+                if (inst != null)
+                {
+                    sb.AppendLine("Playback     : " + inst._lastStatusLabel + " (isPlaying=" + inst._lastIsPlaying + ", manualPause=" + inst._manualPaused + ", autoPause=" + inst._autoPaused + ")");
+                    if (inst._wallpapers.Count > 0)
+                    {
+                        sb.AppendLine("Host Windows : " + string.Join(" | ", inst._wallpapers.Where(w => w != null).Select(w => w.GetHostDiagnosticSummary())));
+                    }
+                }
             }
             catch { }
 
@@ -1266,8 +1376,29 @@ namespace LiteWall
                 }
                 catch { }
             }
+
+            try
+            {
+                string[] eventsCopy;
+                lock (_eventLogLock) { eventsCopy = _sessionEvents.ToArray(); }
+                if (eventsCopy.Length > 0)
+                {
+                    sb.AppendLine("--- Recent Session Events (" + eventsCopy.Length + ") ---");
+                    foreach (var ev in eventsCopy)
+                        sb.AppendLine(ev);
+                }
+            }
+            catch { }
+
             sb.AppendLine("```");
             return sb.ToString();
+        }
+
+        public static string SaveDiagnosticReportToFile(string filePath, string source)
+        {
+            string report = BuildDiagnosticReport(source, null);
+            File.WriteAllText(filePath, report, Encoding.UTF8);
+            return filePath;
         }
 
         public static void CopyDiagnosticsAndOpenIssue(string titleHint, string source, Exception ex)
@@ -1370,6 +1501,11 @@ namespace LiteWall
             AppDomain.CurrentDomain.UnhandledException += (s, ev) =>
             {
                 LogCrash("AppDomain.UnhandledException", ev.ExceptionObject as Exception, showDialog: true);
+            };
+            System.Threading.Tasks.TaskScheduler.UnobservedTaskException += (s, ev) =>
+            {
+                LogCrash("TaskScheduler.UnobservedTaskException", ev.Exception, showDialog: false);
+                ev.SetObserved();
             };
 
             try

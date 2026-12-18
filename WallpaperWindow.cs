@@ -21,6 +21,7 @@ namespace LiteWall
         private MonitorOrientation _orientation = MonitorOrientation.Auto;
         private DesktopRenderMode _renderMode = DesktopRenderMode.Auto;
         private bool _usingOverlayFallback = false;
+        private bool _usingSoftwareRender = false;
         private bool _allowAudio = true;
         private bool _isPlaying = false;
         private bool _hasMedia = false;
@@ -40,6 +41,15 @@ namespace LiteWall
         public TimeSpan SavedPosition { get { return _savedPosition; } }
         public Rectangle TargetBounds { get { return _targetBounds; } }
         public MonitorOrientation Orientation { get { return _orientation; } }
+        public UIElement VideoVisualRoot { get { return _rootGrid; } }
+
+        public string GetHostDiagnosticSummary()
+        {
+            string renderPath = _usingOverlayFallback ? "Overlay" : (_usingSoftwareRender ? "SoftwareOnly" : "Hardware");
+            IntPtr parent = _hwnd != IntPtr.Zero ? Win32Interop.GetWindowParent(_hwnd) : IntPtr.Zero;
+            return string.Format("{0}[Vis={1}, Alive={2}, Playing={3}, VramUnloaded={4}, Path={5}, Parent=0x{6:X}]",
+                Title, IsVisible, IsHostAlive, _isPlaying, _isVramUnloaded, renderPath, parent.ToInt64());
+        }
         public bool IsHostAlive
         {
             get
@@ -117,6 +127,7 @@ namespace LiteWall
                     hwndSource.CompositionTarget != null)
                 {
                     hwndSource.CompositionTarget.RenderMode = RenderMode.SoftwareOnly;
+                    _usingSoftwareRender = true;
                 }
                 if (_usingOverlayFallback)
                 {
@@ -158,6 +169,13 @@ namespace LiteWall
                     var src = HwndSource.FromHwnd(_hwnd);
                     if (src != null) src.AddHook(OverlayWndProc);
                     Win32Interop.ConfigureUniversalOverlay(_hwnd, _targetBounds);
+                    LiteWallApp.LogEvent("Attach", Title + " WorkerW failed -> auto-fallback to UniversalOverlay");
+                }
+                else
+                {
+                    LiteWallApp.LogEvent("Attach", string.Format("{0} attached Mode={1} Software={2} WorkerW=0x{3:X} Bounds={4}x{5}@{6},{7}",
+                        Title, _renderMode, _usingSoftwareRender, _workerW.ToInt64(),
+                        _targetBounds.Width, _targetBounds.Height, _targetBounds.Left, _targetBounds.Top));
                 }
             }
         }
@@ -253,6 +271,7 @@ namespace LiteWall
                 Win32Interop.RefreshDesktopWallpaper();
             }
             string msg = e.ErrorException != null ? e.ErrorException.Message : "Video format is not supported by Windows Media Foundation.";
+            LiteWallApp.LogEvent("MediaFailed", Title + ": " + msg);
             var handler = MediaError;
             if (handler != null) handler(msg);
         }
@@ -291,6 +310,7 @@ namespace LiteWall
                 ApplySettings(cfg);
                 _media.Source = new Uri(_currentVideoPath, UriKind.Absolute);
                 _hasMedia = true;
+                LiteWallApp.LogEvent("LoadVideo", Title + " <- " + Path.GetFileName(_currentVideoPath) + " (start=" + startImmediately + ")");
 
                 if (!IsVisible)
                 {
