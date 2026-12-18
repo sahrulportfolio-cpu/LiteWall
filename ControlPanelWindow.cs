@@ -193,6 +193,8 @@ namespace LiteWall
             _onUninstallRequested = onUninstallRequested;
             _onExitRequested = onExitRequested;
 
+            ShadcnUi.ApplyThemeResources(_config.EnableGlassmorphism);
+
             double workW = SystemParameters.WorkArea.Width;
             double workH = SystemParameters.WorkArea.Height;
             _isCompactScreen = workW < 1060 || workH < 640;
@@ -281,7 +283,7 @@ namespace LiteWall
                 Foreground = ShadcnUi.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            var verBadge = ShadcnUi.CreateBadge("v2.5.3", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
+            var verBadge = ShadcnUi.CreateBadge("v2.5.4", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
             verBadge.Margin = new Thickness(8, 0, 0, 0);
             verBadge.VerticalAlignment = VerticalAlignment.Center;
             brandStack.Children.Add(verBadge);
@@ -435,7 +437,6 @@ namespace LiteWall
 
             // Bottom clear Playback & Power Card (replaces unclear mini pill)
             var bottomCard = ShadcnUi.CreateCard(10, 10);
-            bottomCard.Background = ShadcnUi.Card;
             var bottomStack = new StackPanel();
 
             var sideStatRow = new StackPanel
@@ -2031,12 +2032,15 @@ namespace LiteWall
                 Width = 186,
                 Height = 206,
                 CornerRadius = new CornerRadius(12),
-                Background = ShadcnUi.Card,
-                BorderBrush = isSelected ? ShadcnUi.Accent : ShadcnUi.Border,
                 BorderThickness = new Thickness(isSelected ? 2 : 1),
                 Margin = new Thickness(0, 0, 12, 12),
                 Cursor = Cursors.Hand
             };
+            card.SetResourceReference(Border.BackgroundProperty, "SurfaceCard");
+            if (isSelected)
+                card.BorderBrush = ShadcnUi.Accent;
+            else
+                card.SetResourceReference(Border.BorderBrushProperty, "SurfaceBorder");
 
             var grid = new Grid();
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(148) });
@@ -2145,12 +2149,11 @@ namespace LiteWall
                 Width = 264,
                 Height = 236,
                 CornerRadius = new CornerRadius(12),
-                Background = ShadcnUi.Card,
-                BorderBrush = ShadcnUi.BorderHover,
                 BorderThickness = new Thickness(1.5),
                 Margin = new Thickness(0, 0, 14, 14),
                 Cursor = Cursors.Hand
             };
+            ShadcnUi.BindCardSurface(addCard);
             var addStack = new StackPanel
             {
                 VerticalAlignment = VerticalAlignment.Center,
@@ -2187,7 +2190,7 @@ namespace LiteWall
             });
             addCard.Child = addStack;
             addCard.MouseEnter += (s, e) => addCard.BorderBrush = ShadcnUi.Accent;
-            addCard.MouseLeave += (s, e) => addCard.BorderBrush = ShadcnUi.BorderHover;
+            addCard.MouseLeave += (s, e) => addCard.SetResourceReference(Border.BorderBrushProperty, "SurfaceBorder");
             addCard.MouseLeftButtonUp += (s, e) => PromptAddCustomSite();
             _sitesGrid.Children.Add(addCard);
         }
@@ -2199,12 +2202,11 @@ namespace LiteWall
                 Width = 264,
                 Height = 236,
                 CornerRadius = new CornerRadius(12),
-                Background = ShadcnUi.Card,
-                BorderBrush = ShadcnUi.Border,
                 BorderThickness = new Thickness(1),
                 Margin = new Thickness(0, 0, 14, 14),
                 Cursor = Cursors.Hand
             };
+            ShadcnUi.BindCardSurface(card);
 
             var grid = new Grid();
             grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(148) });
@@ -2327,7 +2329,7 @@ namespace LiteWall
 
             card.Child = grid;
             card.MouseEnter += (s, e) => card.BorderBrush = ShadcnUi.Accent;
-            card.MouseLeave += (s, e) => card.BorderBrush = ShadcnUi.Border;
+            card.MouseLeave += (s, e) => card.SetResourceReference(Border.BorderBrushProperty, "SurfaceBorder");
             card.MouseLeftButtonUp += (s, e) => OpenUrl(site.Url);
 
             return card;
@@ -3365,6 +3367,8 @@ namespace LiteWall
         {
             try
             {
+                ShadcnUi.ApplyThemeResources(enable);
+
                 if (_windowChrome != null)
                 {
                     _windowChrome.GlassFrameThickness = enable ? new Thickness(-1) : new Thickness(0);
@@ -3372,40 +3376,27 @@ namespace LiteWall
 
                 Background = enable ? Brushes.Transparent : ShadcnUi.Bg;
 
-                if (enable)
+                _outerBorder.SetResourceReference(Border.BackgroundProperty, "SurfaceOuterBg");
+                _outerBorder.SetResourceReference(Border.BorderBrushProperty, "SurfaceOuterBorder");
+                _titleBar.SetResourceReference(Border.BackgroundProperty, "SurfaceTitleBar");
+                _titleBar.SetResourceReference(Border.BorderBrushProperty, "SurfaceDivider");
+                _sidebarBorder.SetResourceReference(Border.BackgroundProperty, "SurfaceSidebar");
+                _sidebarBorder.SetResourceReference(Border.BorderBrushProperty, "SurfaceDivider");
+                if (_inspectorPanel != null)
                 {
-                    _outerBorder.Background = ShadcnUi.Hex("#7809090B");
-                    _outerBorder.BorderBrush = ShadcnUi.Hex("#36FFFFFF");
-                    _titleBar.Background = ShadcnUi.Hex("#9E0C0C0F");
-                    _titleBar.BorderBrush = ShadcnUi.Hex("#22FFFFFF");
-                    _sidebarBorder.Background = ShadcnUi.Hex("#A40C0C0F");
-                    _sidebarBorder.BorderBrush = ShadcnUi.Hex("#1EFFFFFF");
-                    if (_inspectorPanel != null)
-                    {
-                        _inspectorPanel.Background = ShadcnUi.Hex("#A40C0C0F");
-                        _inspectorPanel.BorderBrush = ShadcnUi.Hex("#1EFFFFFF");
-                    }
-                    if (_glassToggleBtn != null)
+                    _inspectorPanel.SetResourceReference(Border.BackgroundProperty, "SurfaceSidebar");
+                    _inspectorPanel.SetResourceReference(Border.BorderBrushProperty, "SurfaceDivider");
+                }
+
+                if (_glassToggleBtn != null)
+                {
+                    if (enable)
                     {
                         _glassToggleBtn.Background = ShadcnUi.AccentSoft;
                         _glassToggleBtn.BorderBrush = ShadcnUi.AccentBorder;
                         SetButtonContent(_glassToggleBtn, "Glass", "sparkles", ShadcnUi.Accent);
                     }
-                }
-                else
-                {
-                    _outerBorder.Background = ShadcnUi.Bg;
-                    _outerBorder.BorderBrush = ShadcnUi.Border;
-                    _titleBar.Background = ShadcnUi.Sidebar;
-                    _titleBar.BorderBrush = ShadcnUi.Border;
-                    _sidebarBorder.Background = ShadcnUi.Sidebar;
-                    _sidebarBorder.BorderBrush = ShadcnUi.Border;
-                    if (_inspectorPanel != null)
-                    {
-                        _inspectorPanel.Background = ShadcnUi.Sidebar;
-                        _inspectorPanel.BorderBrush = ShadcnUi.Border;
-                    }
-                    if (_glassToggleBtn != null)
+                    else
                     {
                         _glassToggleBtn.Background = ShadcnUi.Elevated;
                         _glassToggleBtn.BorderBrush = ShadcnUi.Border;

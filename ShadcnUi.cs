@@ -496,9 +496,72 @@ namespace LiteWall
             };
         }
 
+        public static void ApplyThemeResources(bool glass)
+        {
+            var app = Application.Current;
+            if (app == null) return;
+
+            if (glass)
+            {
+                var outerBg = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1)
+                };
+                outerBg.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#26FFFFFF"), 0.0));
+                outerBg.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#1210141E"), 0.45));
+                outerBg.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#220A0C14"), 1.0));
+                outerBg.Freeze();
+
+                var outerBorder = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1)
+                };
+                outerBorder.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#99FFFFFF"), 0.0));
+                outerBorder.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#38FFFFFF"), 0.5));
+                outerBorder.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#66FFFFFF"), 1.0));
+                outerBorder.Freeze();
+
+                var cardBg = new LinearGradientBrush
+                {
+                    StartPoint = new Point(0, 0),
+                    EndPoint = new Point(1, 1)
+                };
+                cardBg.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#36181C2A"), 0.0));
+                cardBg.GradientStops.Add(new GradientStop((Color)ColorConverter.ConvertFromString("#240E111B"), 1.0));
+                cardBg.Freeze();
+
+                app.Resources["SurfaceOuterBg"] = outerBg;
+                app.Resources["SurfaceOuterBorder"] = outerBorder;
+                app.Resources["SurfaceTitleBar"] = Hex("#2410131E");
+                app.Resources["SurfaceSidebar"] = Hex("#2C0D101A");
+                app.Resources["SurfaceCard"] = cardBg;
+                app.Resources["SurfaceBorder"] = Hex("#42FFFFFF");
+                app.Resources["SurfaceDivider"] = Hex("#28FFFFFF");
+            }
+            else
+            {
+                app.Resources["SurfaceOuterBg"] = Bg;
+                app.Resources["SurfaceOuterBorder"] = Border;
+                app.Resources["SurfaceTitleBar"] = Sidebar;
+                app.Resources["SurfaceSidebar"] = Sidebar;
+                app.Resources["SurfaceCard"] = Card;
+                app.Resources["SurfaceBorder"] = Border;
+                app.Resources["SurfaceDivider"] = Border;
+            }
+        }
+
+        public static void BindCardSurface(WpfBorder border)
+        {
+            if (border == null) return;
+            border.SetResourceReference(WpfBorder.BackgroundProperty, "SurfaceCard");
+            border.SetResourceReference(WpfBorder.BorderBrushProperty, "SurfaceBorder");
+        }
+
         public static WpfBorder CreateCard(double padding = 16, double radius = 12)
         {
-            return new WpfBorder
+            var card = new WpfBorder
             {
                 Background = Card,
                 BorderBrush = Border,
@@ -506,6 +569,8 @@ namespace LiteWall
                 CornerRadius = new CornerRadius(radius),
                 Padding = new Thickness(padding)
             };
+            BindCardSurface(card);
+            return card;
         }
 
         public static WpfBorder CreateBadge(string text, Brush bg, Brush fg, Brush border = null)

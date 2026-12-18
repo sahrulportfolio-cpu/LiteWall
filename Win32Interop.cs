@@ -759,6 +759,18 @@ namespace LiteWall
         [DllImport("user32.dll")]
         private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MARGINS
+        {
+            public int Left;
+            public int Right;
+            public int Top;
+            public int Bottom;
+        }
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS pMarInset);
+
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
 
@@ -768,7 +780,9 @@ namespace LiteWall
         private const int WCA_ACCENT_POLICY = 19;
 
         /// <summary>
-        /// Enables or disables native Windows 11 Acrylic / Windows 10 Blur-Behind glassmorphism on a WPF window.
+        /// Enables or disables true frosted-glass Acrylic blur-behind on Windows 10 &amp; Windows 11.
+        /// Uses DwmExtendFrameIntoClientArea(-1) + SetWindowCompositionAttribute(ACCENT_ENABLE_ACRYLICBLURBEHIND)
+        /// so borderless WPF WindowChrome windows render vivid real-time frosted glass over the desktop/live wallpaper.
         /// </summary>
         public static void ApplyGlassmorphism(IntPtr hwnd, bool enable)
         {
@@ -784,50 +798,61 @@ namespace LiteWall
             }
             catch { }
 
-            bool appliedWin11Backdrop = false;
+            try
+            {
+                var margins = enable
+                    ? new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 }
+                    : new MARGINS { Left = 0, Right = 0, Top = 0, Bottom = 0 };
+                DwmExtendFrameIntoClientArea(hwnd, ref margins);
+            }
+            catch { }
+
+            // Clear Win11 DWMWA_SYSTEMBACKDROP_TYPE so SetWindowCompositionAttribute Acrylic controls the exact frost tint cleanly
             try
             {
                 if (GetWindowsBuildNumber() >= 22621)
                 {
-                    int backdrop = enable ? 3 : 1; // 3 = DWMSBT_TRANSIENTWINDOW (Acrylic), 1 = DWMSBT_NONE
-                    int hr = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref backdrop, sizeof(int));
-                    if (hr == 0) appliedWin11Backdrop = true;
+                    int noneBackdrop = 1; // DWMSBT_NONE
+                    DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, ref noneBackdrop, sizeof(int));
                 }
             }
             catch { }
 
-            // Windows 10 fallback (or explicit disable cleanup)
-            if (!appliedWin11Backdrop || !enable)
+            try
             {
+                var accent = new AccentPolicy
+                {
+                    AccentState = enable ? 4 : 0, // 4 = ACCENT_ENABLE_ACRYLICBLURBEHIND, 0 = ACCENT_DISABLED
+                    AccentFlags = enable ? 2 : 0,
+                    GradientColor = enable ? 0x24161212u : 0u, // Light ABGR frost (~14% alpha) so live wallpaper glows through vividly
+                    AnimationId = 0
+                };
+                int size = Marshal.SizeOf(accent);
+                IntPtr ptr = Marshal.AllocHGlobal(size);
                 try
                 {
-                    var accent = new AccentPolicy
+                    Marshal.StructureToPtr(accent, ptr, false);
+                    var data = new WindowCompositionAttributeData
                     {
-                        AccentState = enable ? 4 : 0, // 4 = ACCENT_ENABLE_ACRYLICBLURBEHIND, 0 = ACCENT_DISABLED
-                        AccentFlags = enable ? 2 : 0,
-                        GradientColor = enable ? 0x990B0909u : 0u, // ABGR dark translucent tint
-                        AnimationId = 0
+                        Attribute = WCA_ACCENT_POLICY,
+                        SizeOfData = size,
+                        Data = ptr
                     };
-                    int size = Marshal.SizeOf(accent);
-                    IntPtr ptr = Marshal.AllocHGlobal(size);
-                    try
+                    int hr = SetWindowCompositionAttribute(hwnd, ref data);
+                    if (enable && hr == 0)
                     {
+                        // Fallback to standard BlurBehind (AccentState = 3) if Acrylic isn't supported
+                        accent.AccentState = 3;
                         Marshal.StructureToPtr(accent, ptr, false);
-                        var data = new WindowCompositionAttributeData
-                        {
-                            Attribute = WCA_ACCENT_POLICY,
-                            SizeOfData = size,
-                            Data = ptr
-                        };
                         SetWindowCompositionAttribute(hwnd, ref data);
                     }
-                    finally
-                    {
-                        Marshal.FreeHGlobal(ptr);
-                    }
                 }
-                catch { }
+                finally
+                {
+                    Marshal.FreeHGlobal(ptr);
+                }
             }
+            catch { }
         }
 
         private static int GetWindowsBuildNumber()
