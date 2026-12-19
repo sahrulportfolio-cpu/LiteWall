@@ -25,10 +25,11 @@ namespace LiteWall
 
         private AppConfig _config;
         private List<LibraryItem> _library = new List<LibraryItem>();
-        private readonly List<WallpaperWindow> _wallpapers = new List<WallpaperWindow>();
+        private readonly List<IWallpaperHost> _wallpapers = new List<IWallpaperHost>();
         private MonitorSlotInfo[] _monitors = new MonitorSlotInfo[0];
         private MultiMonitorMode _activeMonitorMode = MultiMonitorMode.PrimaryOnly;
         private DesktopRenderMode _activeRenderMode = DesktopRenderMode.Auto;
+        private VideoEngineMode _activeVideoEngine = VideoEngineMode.Default;
         private ControlPanelWindow _controlPanel; // Lazy-loaded & destroyed on close to save RAM
         private OptimizeProgressDialog _optimizeDialog;
         private WinForms.NotifyIcon _trayIcon;
@@ -399,10 +400,14 @@ namespace LiteWall
             var slots = BuildTargetSlots();
             _activeMonitorMode = _config.MonitorMode;
             _activeRenderMode = _config.RenderMode;
+            bool useMpv = (_config.VideoEngine == VideoEngineMode.Mpv) && MpvEngineManager.IsInstalled;
+            _activeVideoEngine = useMpv ? VideoEngineMode.Mpv : VideoEngineMode.Default;
 
             for (int i = 0; i < slots.Length; i++)
             {
-                var w = new WallpaperWindow(slots[i].Bounds, slots[i].Orientation, _config.RenderMode, slots[i].AllowAudio, i);
+                IWallpaperHost w = useMpv
+                    ? (IWallpaperHost)new MpvWallpaperWindow(slots[i].Bounds, slots[i].Orientation, slots[i].AllowAudio, i)
+                    : new WallpaperWindow(slots[i].Bounds, slots[i].Orientation, _config.RenderMode, slots[i].AllowAudio, i);
                 w.MediaError += OnMediaError;
                 w.HostLost += OnWallpaperHostLost;
                 _wallpapers.Add(w);
@@ -528,7 +533,8 @@ namespace LiteWall
         {
             var slots = BuildTargetSlots();
             if (!AreAllHostsAlive() || slots.Length != _wallpapers.Count ||
-                _activeMonitorMode != _config.MonitorMode || _activeRenderMode != _config.RenderMode)
+                _activeMonitorMode != _config.MonitorMode || _activeRenderMode != _config.RenderMode ||
+                _activeVideoEngine != _config.VideoEngine)
             {
                 RebuildWallpaperHosts(reloadVideo: _hasActiveVideo, resumePosition: GetBestSavedPosition());
                 Win32Interop.RefreshDesktopWallpaper();
@@ -1047,6 +1053,8 @@ namespace LiteWall
                 _controlPanel.Topmost = true;
                 _controlPanel.Topmost = false;
                 _controlPanel.Focus();
+
+                MaybePromptMpvEngine(_controlPanel);
             }
             else
             {
@@ -1059,11 +1067,48 @@ namespace LiteWall
             }
         }
 
+        private void MaybePromptMpvEngine(Window owner)
+        {
+            if (_config.PromptedMpvEngine || _config.VideoEngine == VideoEngineMode.Mpv || MpvEngineManager.IsInstalled)
+                return;
+            if (!MpvEngineManager.ShouldRecommendMpvEngine())
+                return;
+
+            _config.PromptedMpvEngine = true;
+            ConfigManager.Save(_config);
+
+            var prompt = new MpvRecommendDialog(owner, GetWindowsFriendlyVersion());
+            if (prompt.ShowDialog() == true && prompt.AcceptedDownload)
+            {
+                var dlg = new MpvDownloadProgressDialog(owner);
+                dlg.Show();
+                dlg.StartDownload(
+                    () =>
+                    {
+                        _config.VideoEngine = VideoEngineMode.Mpv;
+                        ConfigManager.Save(_config);
+                        ApplyMonitorLayoutChanges();
+                        if (_controlPanel != null) _controlPanel.SyncFromConfig();
+                        MessageBox.Show(owner,
+                            "mpv Engine berhasil diunduh dan diaktifkan secara default!",
+                            "LiteWall — mpv Engine Ready",
+                            MessageBoxButton.OK, MessageBoxImage.Information);
+                    },
+                    err =>
+                    {
+                        MessageBox.Show(owner,
+                            "Gagal mengunduh mpv Engine:\n" + err + "\n\nKamu bisa mencoba lagi lewat menu Settings.",
+                            "LiteWall — Download Failed",
+                            MessageBoxButton.OK, MessageBoxImage.Warning);
+                    });
+            }
+        }
+
         private WallpaperWindow GetPrimaryWallpaperHost()
         {
             for (int i = 0; i < _wallpapers.Count; i++)
             {
-                var w = _wallpapers[i];
+                var w = _wallpapers[i] as WallpaperWindow;
                 if (w != null && !w.IsClosed && w.HasMedia && !w.IsVramUnloaded && w.IsVisible)
                     return w;
             }
@@ -1308,7 +1353,7 @@ namespace LiteWall
             try
             {
                 var cfg = ConfigManager.Load();
-                sb.AppendLine("Monitor Mode : " + cfg.MonitorMode + " (Render=" + cfg.RenderMode + ", FreeVRAM=" + cfg.FreeVramOnPause + ", AutoPause=" + cfg.AutoPause + ", Glass=" + cfg.EnableGlassmorphism + ", WinTransparency=" + Win32Interop.IsWindowsTransparencyEnabled() + ")");
+                sb.AppendLine("Monitor Mode : " + cfg.MonitorMode + " (Engine=" + cfg.VideoEngine + ", MpvInstalled=" + MpvEngineManager.IsInstalled + ", FreeVRAM=" + cfg.FreeVramOnPause + ", AutoPause=" + cfg.AutoPause + ", Glass=" + cfg.EnableGlassmorphism + ", WinTransparency=" + Win32Interop.IsWindowsTransparencyEnabled() + ")");
                 if (!string.IsNullOrEmpty(cfg.VideoPath))
                 {
                     bool exists = File.Exists(cfg.VideoPath);

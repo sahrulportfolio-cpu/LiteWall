@@ -11,7 +11,7 @@ using WpfBrushes = System.Windows.Media.Brushes;
 
 namespace LiteWall
 {
-    public class WallpaperWindow : Window
+    public class WallpaperWindow : Window, IWallpaperHost
     {
         private readonly MediaElement _media;
         private readonly Grid _rootGrid;

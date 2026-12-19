@@ -499,7 +499,7 @@ namespace LiteWall
             popup.SetValue(Popup.VerticalOffsetProperty, 4.0);
 
             var dropBd = new FrameworkElementFactory(typeof(WpfBorder));
-            dropBd.SetValue(WpfBorder.BackgroundProperty, Hex("#EB11131C"));
+            dropBd.SetValue(WpfBorder.BackgroundProperty, Hex("#FA11131C"));
             dropBd.SetValue(WpfBorder.BorderBrushProperty, new DynamicResourceExtension("ThemeBorder"));
             dropBd.SetValue(WpfBorder.BorderThicknessProperty, new Thickness(1));
             dropBd.SetValue(WpfBorder.CornerRadiusProperty, new CornerRadius(8));

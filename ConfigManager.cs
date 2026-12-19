@@ -42,6 +42,12 @@ namespace LiteWall
         UniversalOverlay = 2   // Click-through HWND_BOTTOM overlay (guaranteed visible on all Win10/11 builds)
     }
 
+    public enum VideoEngineMode
+    {
+        Default = 0, // Built-in Windows Media (WPF MediaElement, zero extra download)
+        Mpv = 1      // Native libmpv GPU engine (recommended for Win11 24H2+, all codecs)
+    }
+
     public class AppConfig
     {
         public const int MaxMonitors = 4;
@@ -53,6 +59,8 @@ namespace LiteWall
         public MonitorOrientation[] MonitorOrientations { get; set; }
         public List<string> MonitorOrder { get; set; }
         public DesktopRenderMode RenderMode { get; set; }
+        public VideoEngineMode VideoEngine { get; set; }
+        public bool PromptedMpvEngine { get; set; }
         public double Volume { get; set; }
         public bool IsMuted { get; set; }
         public bool PauseOnBattery { get; set; }
@@ -67,6 +75,8 @@ namespace LiteWall
             Stretch = VideoStretchMode.UniformToFill;
             MonitorMode = MultiMonitorMode.PrimaryOnly;
             RenderMode = DesktopRenderMode.Auto;
+            VideoEngine = VideoEngineMode.Default;
+            PromptedMpvEngine = false;
             MonitorOrientations = new[]
             {
                 MonitorOrientation.Auto,
@@ -152,6 +162,14 @@ namespace LiteWall
                                 DesktopRenderMode rm;
                                 if (Enum.TryParse(val, out rm)) cfg.RenderMode = rm;
                                 break;
+                            case "VideoEngine":
+                                VideoEngineMode ve;
+                                if (Enum.TryParse(val, out ve)) cfg.VideoEngine = ve;
+                                break;
+                            case "PromptedMpvEngine":
+                                bool promptedMpv;
+                                if (bool.TryParse(val, out promptedMpv)) cfg.PromptedMpvEngine = promptedMpv;
+                                break;
                             case "Monitor1Orientation":
                                 MonitorOrientation o1;
                                 if (Enum.TryParse(val, out o1)) cfg.SetOrientation(0, o1);
@@ -224,6 +242,8 @@ namespace LiteWall
                     "Stretch=" + cfg.Stretch.ToString(),
                     "MonitorMode=" + cfg.MonitorMode.ToString(),
                     "RenderMode=" + cfg.RenderMode.ToString(),
+                    "VideoEngine=" + cfg.VideoEngine.ToString(),
+                    "PromptedMpvEngine=" + cfg.PromptedMpvEngine.ToString(),
                     "Monitor1Orientation=" + cfg.GetOrientation(0).ToString(),
                     "Monitor2Orientation=" + cfg.GetOrientation(1).ToString(),
                     "Monitor3Orientation=" + cfg.GetOrientation(2).ToString(),

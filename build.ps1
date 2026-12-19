@@ -37,6 +37,8 @@ foreach ($s in @("motionbgs", "moewalls", "livewallpapers4free", "backiee")) {
     /out:$out `
     /reference:System.dll `
     /reference:System.Core.dll `
+    /reference:System.IO.Compression.dll `
+    /reference:System.IO.Compression.FileSystem.dll `
     /reference:System.Drawing.dll `
     /reference:System.Windows.Forms.dll `
     /reference:System.Xaml.dll `
@@ -50,6 +52,8 @@ foreach ($s in @("motionbgs", "moewalls", "livewallpapers4free", "backiee")) {
     (Join-Path $PSScriptRoot "LucideIcons.cs") `
     (Join-Path $PSScriptRoot "ShadcnUi.cs") `
     (Join-Path $PSScriptRoot "WallpaperWindow.cs") `
+    (Join-Path $PSScriptRoot "MpvEngineManager.cs") `
+    (Join-Path $PSScriptRoot "MpvWallpaperWindow.cs") `
     (Join-Path $PSScriptRoot "ControlPanelWindow.cs") `
     (Join-Path $PSScriptRoot "Program.cs")
 
@@ -68,7 +72,7 @@ Copy-Item $out (Join-Path $releaseDir "LiteWall.exe") -Force
 $guidePath = Join-Path $releaseDir "CARA_PAKAI.txt"
 @"
 ==================================================
-  LiteWall v2.5.7 — Ultra-Light Live Wallpaper
+  LiteWall v2.5.8 — Ultra-Light Live Wallpaper
 ==================================================
 
 Cara Pakai (Tanpa Install):
@@ -93,7 +97,7 @@ Catatan:
 - Tidak perlu install apa pun di Windows 10 & Windows 11.
 "@ | Set-Content -Path $guidePath -Encoding UTF8
 
-$zipPath = Join-Path $releaseDir "LiteWall_v2.5.7_Portable.zip"
+$zipPath = Join-Path $releaseDir "LiteWall_v2.5.8_Portable.zip"
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 Compress-Archive -Path (Join-Path $releaseDir "LiteWall.exe"), $guidePath -DestinationPath $zipPath -CompressionLevel Optimal
 $zipKb = [math]::Round((Get-Item $zipPath).Length / 1KB, 1)

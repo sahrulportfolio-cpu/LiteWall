@@ -157,7 +157,10 @@ namespace LiteWall
         // Settings page elements
         private readonly ComboBox _autoPauseCombo;
         private readonly ComboBox _stretchCombo;
-        private readonly ComboBox _renderModeCombo;
+        private readonly ComboBox _engineCombo;
+        private Border _engineStatusRow;
+        private TextBlock _engineStatusText;
+        private Button _engineActionBtn;
         private readonly CheckBox _muteSwitch;
         private readonly Slider _volumeSlider;
         private readonly TextBlock _volumeLabel;
@@ -322,7 +325,7 @@ namespace LiteWall
                 Foreground = ShadcnUi.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            var verBadge = ShadcnUi.CreateBadge("v2.5.7", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
+            var verBadge = ShadcnUi.CreateBadge("v2.5.8", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
             verBadge.Margin = new Thickness(8, 0, 0, 0);
             verBadge.VerticalAlignment = VerticalAlignment.Center;
             brandStack.Children.Add(verBadge);
@@ -580,7 +583,7 @@ namespace LiteWall
             _settingsPage = BuildSettingsPage(
                 out _autoPauseCombo,
                 out _stretchCombo,
-                out _renderModeCombo,
+                out _engineCombo,
                 out _muteSwitch,
                 out _volumeSlider,
                 out _volumeLabel,
@@ -1535,7 +1538,7 @@ namespace LiteWall
         private ScrollViewer BuildSettingsPage(
             out ComboBox autoPauseCombo,
             out ComboBox stretchCombo,
-            out ComboBox renderModeCombo,
+            out ComboBox engineCombo,
             out CheckBox muteSwitch,
             out Slider volumeSlider,
             out TextBlock volumeLabel,
@@ -1611,20 +1614,81 @@ namespace LiteWall
             };
             perfStack.Children.Add(stretchCombo);
 
-            perfStack.Children.Add(CreateFieldLabel("Desktop Render Mode", 12));
-            renderModeCombo = ShadcnUi.CreateSelect(new[]
+            perfStack.Children.Add(CreateFieldLabel("Video Engine", 12));
+            engineCombo = ShadcnUi.CreateSelect(new[]
             {
-                "Auto — Behind Icons (Win10 & Win11)",
-                "Win11 24H2+ Safe Mode (Behind Icons, Software)",
-                "Universal Overlay (Guaranteed Visible on All PCs)"
+                "Default (Windows Built-in)",
+                "mpv Engine (Recommended for Win11 24H2+)"
             });
-            renderModeCombo.SelectionChanged += (s, e) =>
+            engineCombo.SelectionChanged += (s, e) =>
             {
                 if (_isUpdatingUi) return;
-                _config.RenderMode = (DesktopRenderMode)_renderModeCombo.SelectedIndex;
+                var selected = (VideoEngineMode)_engineCombo.SelectedIndex;
+                if (selected == VideoEngineMode.Mpv && !MpvEngineManager.IsInstalled)
+                {
+                    StartMpvDownloadFlow();
+                    return;
+                }
+                _config.VideoEngine = selected;
+                ConfigManager.Save(_config);
+                UpdateEngineStatusUi();
                 if (_onSettingsChanged != null) _onSettingsChanged();
             };
-            perfStack.Children.Add(renderModeCombo);
+            perfStack.Children.Add(engineCombo);
+
+            _engineStatusRow = new Border
+            {
+                Background = ShadcnUi.Hex("#14FFFFFF"),
+                BorderBrush = ShadcnUi.Border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 7, 10, 7),
+                Margin = new Thickness(0, 8, 0, 0)
+            };
+            var engGrid = new Grid();
+            engGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            engGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            _engineStatusText = new TextBlock
+            {
+                FontSize = 11.5,
+                Foreground = ShadcnUi.TextSecondary,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            };
+            _engineActionBtn = ShadcnUi.CreateButton(
+                "Download (" + MpvEngineManager.DownloadSizeLabel + ")", "download",
+                ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.MutedBg, ShadcnUi.AccentBorder, 28, 6, 12);
+            _engineActionBtn.Padding = new Thickness(10, 0, 10, 0);
+            _engineActionBtn.Margin = new Thickness(8, 0, 0, 0);
+            _engineActionBtn.Click += (s, e) =>
+            {
+                if (MpvEngineManager.IsInstalled)
+                {
+                    var res = MessageBox.Show(this,
+                        "Remove downloaded mpv Engine files (" + MpvEngineManager.EngineDir + ")?\nLiteWall will switch back to the Default built-in engine.",
+                        "LiteWall — Remove mpv Engine",
+                        MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
+                    if (res == MessageBoxResult.Yes)
+                    {
+                        _config.VideoEngine = VideoEngineMode.Default;
+                        ConfigManager.Save(_config);
+                        if (_onSettingsChanged != null) _onSettingsChanged();
+                        MpvEngineManager.RemoveEngine();
+                        SyncFromConfig();
+                    }
+                }
+                else
+                {
+                    StartMpvDownloadFlow();
+                }
+            };
+            Grid.SetColumn(_engineStatusText, 0);
+            Grid.SetColumn(_engineActionBtn, 1);
+            engGrid.Children.Add(_engineStatusText);
+            engGrid.Children.Add(_engineActionBtn);
+            _engineStatusRow.Child = engGrid;
+            perfStack.Children.Add(_engineStatusRow);
+            UpdateEngineStatusUi();
 
             perfStack.Children.Add(CreateDivider(14));
 
@@ -2783,6 +2847,58 @@ namespace LiteWall
 
         // ==================== SYNC & ACTIONS ====================
 
+        public void UpdateEngineStatusUi()
+        {
+            if (_engineStatusText == null || _engineActionBtn == null) return;
+            if (MpvEngineManager.IsInstalled)
+            {
+                _engineStatusText.Text = "mpv Engine installed (" + MpvEngineManager.EngineVersion + ")";
+                _engineStatusText.Foreground = ShadcnUi.Hex("#4ADE80");
+                SetButtonContent(_engineActionBtn, "Remove", "trash", ShadcnUi.TextSecondary);
+            }
+            else if (_config.VideoEngine == VideoEngineMode.Mpv)
+            {
+                _engineStatusText.Text = "mpv Engine selected — download required";
+                _engineStatusText.Foreground = ShadcnUi.Hex("#FBBF24");
+                SetButtonContent(_engineActionBtn, "Download (" + MpvEngineManager.DownloadSizeLabel + ")", "download", ShadcnUi.Accent);
+            }
+            else
+            {
+                _engineStatusText.Text = MpvEngineManager.ShouldRecommendMpvEngine()
+                    ? "Recommended on this Windows version for best stability"
+                    : "Optional: all-codec GPU engine (MP4, MKV, WebM, AV1)";
+                _engineStatusText.Foreground = ShadcnUi.TextSecondary;
+                SetButtonContent(_engineActionBtn, "Download (" + MpvEngineManager.DownloadSizeLabel + ")", "download", ShadcnUi.Accent);
+            }
+        }
+
+        private void StartMpvDownloadFlow()
+        {
+            var dlg = new MpvDownloadProgressDialog(this);
+            dlg.Show();
+            dlg.StartDownload(
+                () =>
+                {
+                    _config.VideoEngine = VideoEngineMode.Mpv;
+                    _config.PromptedMpvEngine = true;
+                    ConfigManager.Save(_config);
+                    SyncFromConfig();
+                    if (_onSettingsChanged != null) _onSettingsChanged();
+                    MessageBox.Show(this,
+                        "mpv Engine installed and activated!\nLiteWall is now using hardware-accelerated libmpv.",
+                        "LiteWall — mpv Engine Ready",
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                },
+                err =>
+                {
+                    SyncFromConfig();
+                    MessageBox.Show(this,
+                        "Failed to download mpv Engine:\n" + err,
+                        "LiteWall — Download Failed",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                });
+        }
+
         public void SyncFromConfig()
         {
             _isUpdatingUi = true;
@@ -2797,7 +2913,8 @@ namespace LiteWall
 
                 _autoPauseCombo.SelectedIndex = (int)_config.AutoPause;
                 _stretchCombo.SelectedIndex = (int)_config.Stretch;
-                _renderModeCombo.SelectedIndex = (int)_config.RenderMode;
+                _engineCombo.SelectedIndex = (int)_config.VideoEngine;
+                UpdateEngineStatusUi();
                 UpdateMonitorControlsState();
                 SyncAudioControlsInternal();
 
