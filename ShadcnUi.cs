@@ -612,15 +612,16 @@ namespace LiteWall
                 app.Resources["ThemeSuccessSoft"] = Hex("#4522C55E");   // bright emerald glass
                 app.Resources["ThemeDestructiveSoft"] = Hex("#36F87171"); // bright coral-red glass
 
-                // Base: pure black at 70% opacity (#B3000000) with high blur + 15% frosted micro-noise
+                // Base: rich dark frosted glass (82-86% black) so text stays crisp even over bright live wallpapers
+                // and when Windows Transparency Effects are turned off (or using native mpv Engine).
                 var outerBg = new LinearGradientBrush
                 {
                     StartPoint = new Point(0, 0),
                     EndPoint = new Point(1, 1)
                 };
-                outerBg.GradientStops.Add(new GradientStop(ParseColor("#B3000000"), 0.0)); // 70% black base
-                outerBg.GradientStops.Add(new GradientStop(ParseColor("#B8020408"), 0.5)); // 72% black base
-                outerBg.GradientStops.Add(new GradientStop(ParseColor("#BD000000"), 1.0)); // 74% black base
+                outerBg.GradientStops.Add(new GradientStop(ParseColor("#D1050609"), 0.0)); // 82% dark frosted base
+                outerBg.GradientStops.Add(new GradientStop(ParseColor("#D604060B"), 0.5)); // 84% dark frosted base
+                outerBg.GradientStops.Add(new GradientStop(ParseColor("#DB030408"), 1.0)); // 86% dark frosted base
                 outerBg.Freeze();
 
                 var outerBorder = new LinearGradientBrush
@@ -633,25 +634,25 @@ namespace LiteWall
                 outerBorder.GradientStops.Add(new GradientStop(ParseColor("#55FFFFFF"), 1.0));
                 outerBorder.Freeze();
 
-                // Cards: NO black fill — clean light frosted glass (#14FFFFFF -> #0AFFFFFF) with crisp border
+                // Cards: dark frosted glass (#280B0D14 -> #1C080A10) with crisp specular rim for high text readability
                 var cardBg = new LinearGradientBrush
                 {
                     StartPoint = new Point(0, 0),
                     EndPoint = new Point(1, 1)
                 };
-                cardBg.GradientStops.Add(new GradientStop(ParseColor("#1AFFFFFF"), 0.0));
-                cardBg.GradientStops.Add(new GradientStop(ParseColor("#0DFFFFFF"), 1.0));
+                cardBg.GradientStops.Add(new GradientStop(ParseColor("#550E111A"), 0.0));
+                cardBg.GradientStops.Add(new GradientStop(ParseColor("#45090B12"), 1.0));
                 cardBg.Freeze();
 
                 app.Resources["SurfaceOuterBg"] = outerBg;
                 app.Resources["SurfaceOuterBorder"] = outerBorder;
-                app.Resources["SurfaceTitleBar"] = Brushes.Transparent; // seamless 25% black base
-                app.Resources["SurfaceSidebar"] = Brushes.Transparent;  // seamless 25% black base
+                app.Resources["SurfaceTitleBar"] = Brushes.Transparent;
+                app.Resources["SurfaceSidebar"] = Brushes.Transparent;
                 app.Resources["SurfaceCenterBg"] = Brushes.Transparent;
-                app.Resources["SurfaceWell"] = Hex("#12FFFFFF");        // light glass well (no black fill)
+                app.Resources["SurfaceWell"] = Hex("#380B0D14");
                 app.Resources["SurfaceCard"] = cardBg;
-                app.Resources["SurfaceBorder"] = Hex("#2BFFFFFF");      // crisp thin white glass border
-                app.Resources["SurfaceDivider"] = Hex("#20FFFFFF");     // razor-thin elegant panel divider
+                app.Resources["SurfaceBorder"] = Hex("#30FFFFFF");
+                app.Resources["SurfaceDivider"] = Hex("#22FFFFFF");
             }
             else
             {
