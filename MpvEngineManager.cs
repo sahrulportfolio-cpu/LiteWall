@@ -428,14 +428,12 @@ namespace LiteWall
                 () => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     _finished = true;
-                    DialogResult = true;
                     Close();
                     if (onSuccess != null) onSuccess();
                 })),
                 err => Dispatcher.BeginInvoke(new Action(() =>
                 {
                     _finished = true;
-                    DialogResult = false;
                     Close();
                     if (onError != null && err != "CANCELLED") onError(err);
                 })),
