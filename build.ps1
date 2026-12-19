@@ -68,7 +68,7 @@ Copy-Item $out (Join-Path $releaseDir "LiteWall.exe") -Force
 $guidePath = Join-Path $releaseDir "CARA_PAKAI.txt"
 @"
 ==================================================
-  LiteWall v2.5.6 — Ultra-Light Live Wallpaper
+  LiteWall v2.5.7 — Ultra-Light Live Wallpaper
 ==================================================
 
 Cara Pakai (Tanpa Install):
@@ -93,7 +93,7 @@ Catatan:
 - Tidak perlu install apa pun di Windows 10 & Windows 11.
 "@ | Set-Content -Path $guidePath -Encoding UTF8
 
-$zipPath = Join-Path $releaseDir "LiteWall_v2.5.6_Portable.zip"
+$zipPath = Join-Path $releaseDir "LiteWall_v2.5.7_Portable.zip"
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 Compress-Archive -Path (Join-Path $releaseDir "LiteWall.exe"), $guidePath -DestinationPath $zipPath -CompressionLevel Optimal
 $zipKb = [math]::Round((Get-Item $zipPath).Length / 1KB, 1)

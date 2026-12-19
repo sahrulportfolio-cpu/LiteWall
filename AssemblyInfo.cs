@@ -7,6 +7,6 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyCompany("LiteWall")]
 [assembly: AssemblyProduct("LiteWall — Ultra-Light Live Wallpaper")]
 [assembly: AssemblyCopyright("Copyright © 2026 LiteWall")]
-[assembly: AssemblyVersion("2.5.6.0")]
-[assembly: AssemblyFileVersion("2.5.6.0")]
+[assembly: AssemblyVersion("2.5.7.0")]
+[assembly: AssemblyFileVersion("2.5.7.0")]
 [assembly: ComVisible(false)]

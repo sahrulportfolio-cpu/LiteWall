@@ -143,9 +143,21 @@ namespace LiteWall
 
         private IntPtr OverlayWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (_usingOverlayFallback && msg == Win32Interop.WM_WINDOWPOSCHANGING)
+            if (!_usingOverlayFallback) return IntPtr.Zero;
+
+            if (msg == Win32Interop.WM_WINDOWPOSCHANGING)
             {
-                Win32Interop.EnforceBottomZOrder(lParam);
+                Win32Interop.EnforceBottomZOrder(hwnd, lParam);
+            }
+            else if (msg == Win32Interop.WM_NCHITTEST)
+            {
+                handled = true;
+                return new IntPtr(Win32Interop.HTTRANSPARENT);
+            }
+            else if (msg == Win32Interop.WM_MOUSEACTIVATE)
+            {
+                handled = true;
+                return new IntPtr(Win32Interop.MA_NOACTIVATE);
             }
             return IntPtr.Zero;
         }

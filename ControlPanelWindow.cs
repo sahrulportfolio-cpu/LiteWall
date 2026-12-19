@@ -322,7 +322,7 @@ namespace LiteWall
                 Foreground = ShadcnUi.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            var verBadge = ShadcnUi.CreateBadge("v2.5.6", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
+            var verBadge = ShadcnUi.CreateBadge("v2.5.7", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
             verBadge.Margin = new Thickness(8, 0, 0, 0);
             verBadge.VerticalAlignment = VerticalAlignment.Center;
             brandStack.Children.Add(verBadge);
@@ -2705,17 +2705,43 @@ namespace LiteWall
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 BitmapSource bmp = null;
-                IntPtr hBitmap = Win32Interop.ExtractVideoThumbnailHBitmap(filePath, 320, 320);
-                if (hBitmap != IntPtr.Zero)
+                string cachePath = Win32Interop.GetThumbnailCachePath(filePath);
+
+                // 1. Load from LiteWall's local disk cache if already extracted before
+                if (!string.IsNullOrEmpty(cachePath) && File.Exists(cachePath))
                 {
-                    try
+                    bmp = LoadFrozenBitmapFromFile(cachePath);
+                }
+
+                // 2. Native Windows Shell thumbnail (SIIGBF_THUMBNAILONLY — never returns file-association icon)
+                if (bmp == null)
+                {
+                    IntPtr hBitmap = Win32Interop.ExtractVideoThumbnailHBitmap(filePath, 320, 320);
+                    if (hBitmap != IntPtr.Zero)
                     {
-                        bmp = Imaging.CreateBitmapSourceFromHBitmap(
-                            hBitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
-                        bmp.Freeze();
+                        try
+                        {
+                            bmp = Imaging.CreateBitmapSourceFromHBitmap(
+                                hBitmap, IntPtr.Zero, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                            bmp.Freeze();
+                        }
+                        catch { bmp = null; }
+                        finally { Win32Interop.DeleteThumbnailHandle(hBitmap); }
                     }
-                    catch { bmp = null; }
-                    finally { Win32Interop.DeleteThumbnailHandle(hBitmap); }
+                }
+
+                // 3. Fallback A: FFmpeg single-frame extraction (works for any codec/container if FFmpeg is installed)
+                if (bmp == null && !string.IsNullOrEmpty(cachePath))
+                {
+                    if (Win32Interop.TryExtractThumbnailWithFfmpeg(filePath, cachePath, 320))
+                        bmp = LoadFrozenBitmapFromFile(cachePath);
+                }
+
+                // 4. Fallback B: WPF MediaPlayer frame capture (zero external tools required; bypasses Explorer icon-only setting & K-Lite/MPC-HC handlers)
+                if (bmp == null && !string.IsNullOrEmpty(cachePath))
+                {
+                    if (Win32Interop.TryExtractThumbnailWithMediaPlayer(filePath, cachePath, 320))
+                        bmp = LoadFrozenBitmapFromFile(cachePath);
                 }
 
                 Dispatcher.BeginInvoke(new Action(() =>
@@ -2734,6 +2760,25 @@ namespace LiteWall
                     }
                 }));
             });
+        }
+
+        private static BitmapSource LoadFrozenBitmapFromFile(string path)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+                var bi = new BitmapImage();
+                bi.BeginInit();
+                bi.CacheOption = BitmapCacheOption.OnLoad;
+                bi.UriSource = new Uri(path, UriKind.Absolute);
+                bi.EndInit();
+                bi.Freeze();
+                return bi;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         // ==================== SYNC & ACTIONS ====================

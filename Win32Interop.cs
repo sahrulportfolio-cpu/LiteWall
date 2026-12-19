@@ -85,6 +85,11 @@ namespace LiteWall
         private const int WS_EX_NOACTIVATE = 0x08000000;
         private const uint LWA_ALPHA = 0x00000002;
         public const int WM_WINDOWPOSCHANGING = 0x0046;
+        public const int WM_NCHITTEST = 0x0084;
+        public const int WM_MOUSEACTIVATE = 0x0021;
+        public const int HTTRANSPARENT = -1;
+        public const int MA_NOACTIVATE = 3;
+        private const uint GW_HWNDPREV = 3;
         private const uint GA_PARENT = 1;
         private const uint SMTO_NORMAL = 0x0000;
         private const uint MONITOR_DEFAULTTONEAREST = 2;
@@ -232,12 +237,11 @@ namespace LiteWall
 
                 IntPtr hBitmap;
                 var size = new SIZE { cx = width, cy = height };
+                // STRICTLY request SIIGBF_THUMBNAILONLY — NEVER fall back to SIIGBF_RESIZETOFIT without it,
+                // otherwise Windows Shell returns the file-association icon (e.g. MPC-HC / K-Lite "321" .mp4 icon)
+                // instead of an actual video frame.
                 hr = factory.GetImage(size, SIIGBF_BIGGERSIZEOK | SIIGBF_THUMBNAILONLY, out hBitmap);
-                if (hr != 0 || hBitmap == IntPtr.Zero)
-                {
-                    hr = factory.GetImage(size, SIIGBF_RESIZETOFIT, out hBitmap);
-                }
-                return hr == 0 ? hBitmap : IntPtr.Zero;
+                return (hr == 0 && hBitmap != IntPtr.Zero) ? hBitmap : IntPtr.Zero;
             }
             catch
             {
@@ -257,6 +261,242 @@ namespace LiteWall
             if (hBitmap != IntPtr.Zero)
             {
                 try { DeleteObject(hBitmap); } catch { }
+            }
+        }
+
+        private static readonly object _thumbCacheLock = new object();
+
+        public static string GetThumbnailCachePath(string filePath)
+        {
+            try
+            {
+                var fi = new System.IO.FileInfo(filePath);
+                if (!fi.Exists) return null;
+                string key = string.Format("{0}|{1}|{2}", filePath.ToLowerInvariant(), fi.Length, fi.LastWriteTimeUtc.Ticks);
+                using (var sha = System.Security.Cryptography.SHA1.Create())
+                {
+                    byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(key));
+                    var sb = new StringBuilder(hash.Length * 2);
+                    foreach (byte b in hash) sb.Append(b.ToString("x2"));
+                    string dir = System.IO.Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                        "LiteWall", "thumbs");
+                    System.IO.Directory.CreateDirectory(dir);
+                    return System.IO.Path.Combine(dir, sb.ToString() + ".jpg");
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static bool TryExtractThumbnailWithFfmpeg(string filePath, string cachePath, int width)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || string.IsNullOrWhiteSpace(cachePath))
+                return false;
+            try
+            {
+                string ffmpeg = null;
+                string exeDir = System.IO.Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
+                string local = System.IO.Path.Combine(exeDir, "ffmpeg.exe");
+                if (System.IO.File.Exists(local))
+                {
+                    ffmpeg = local;
+                }
+                else
+                {
+                    string pathEnv = Environment.GetEnvironmentVariable("PATH") ?? "";
+                    foreach (var dir in pathEnv.Split(';'))
+                    {
+                        string d = dir.Trim();
+                        if (string.IsNullOrEmpty(d)) continue;
+                        string candidate = System.IO.Path.Combine(d, "ffmpeg.exe");
+                        if (System.IO.File.Exists(candidate)) { ffmpeg = candidate; break; }
+                    }
+                }
+                if (string.IsNullOrEmpty(ffmpeg)) return false;
+
+                string[] seekTimes = { "1.0", "0.0" };
+                foreach (string ss in seekTimes)
+                {
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = ffmpeg,
+                        Arguments = string.Format("-y -v error -ss {0} -i \"{1}\" -frames:v 1 -vf \"scale={2}:-2\" -q:v 4 \"{3}\"",
+                            ss, filePath, width, cachePath),
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardError = true,
+                        RedirectStandardOutput = true
+                    };
+                    using (var proc = Process.Start(psi))
+                    {
+                        if (proc == null) return false;
+                        if (!proc.WaitForExit(5000))
+                        {
+                            try { proc.Kill(); } catch { }
+                            return false;
+                        }
+                    }
+                    if (System.IO.File.Exists(cachePath) && new System.IO.FileInfo(cachePath).Length > 512)
+                        return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static bool TryExtractThumbnailWithMediaPlayer(string filePath, string cachePath, int targetWidth)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || string.IsNullOrWhiteSpace(cachePath))
+                return false;
+
+            bool success = false;
+            lock (_thumbCacheLock)
+            {
+                if (System.IO.File.Exists(cachePath) && new System.IO.FileInfo(cachePath).Length > 512)
+                    return true;
+
+                var done = new System.Threading.ManualResetEvent(false);
+                var sta = new System.Threading.Thread(() =>
+                {
+                    System.Windows.Media.MediaPlayer player = null;
+                    try
+                    {
+                        var frame = new System.Windows.Threading.DispatcherFrame();
+                        bool opened = false;
+                        bool failed = false;
+
+                        player = new System.Windows.Media.MediaPlayer
+                        {
+                            ScrubbingEnabled = true,
+                            IsMuted = true,
+                            Volume = 0.0
+                        };
+                        player.MediaOpened += (s, e) => { opened = true; frame.Continue = false; };
+                        player.MediaFailed += (s, e) => { failed = true; frame.Continue = false; };
+
+                        var timeout = new System.Windows.Threading.DispatcherTimer
+                        {
+                            Interval = TimeSpan.FromMilliseconds(4000)
+                        };
+                        timeout.Tick += (s, e) => { timeout.Stop(); frame.Continue = false; };
+                        timeout.Start();
+
+                        player.Open(new Uri(filePath, UriKind.Absolute));
+                        System.Windows.Threading.Dispatcher.PushFrame(frame);
+                        timeout.Stop();
+
+                        if (!opened || failed)
+                            return;
+
+                        int vw = player.NaturalVideoWidth;
+                        int vh = player.NaturalVideoHeight;
+                        if (vw <= 0 || vh <= 0)
+                            return;
+
+                        double durSec = player.NaturalDuration.HasTimeSpan
+                            ? player.NaturalDuration.TimeSpan.TotalSeconds
+                            : 0.0;
+                        double[] offsets = durSec > 2.0
+                            ? new[] { Math.Min(1.0, durSec * 0.1), durSec * 0.3 }
+                            : new[] { 0.0 };
+
+                        int outW = Math.Min(targetWidth, vw);
+                        int outH = Math.Max(1, (int)Math.Round(outW * ((double)vh / vw)));
+
+                        foreach (double sec in offsets)
+                        {
+                            try { player.Position = TimeSpan.FromSeconds(sec); } catch { }
+                            player.Play();
+
+                            // Brief pause on STA dispatcher so Media Foundation decodes & presents a frame
+                            var waitFrame = new System.Windows.Threading.DispatcherFrame();
+                            var waitTimer = new System.Windows.Threading.DispatcherTimer
+                            {
+                                Interval = TimeSpan.FromMilliseconds(350)
+                            };
+                            waitTimer.Tick += (s, e) => { waitTimer.Stop(); waitFrame.Continue = false; };
+                            waitTimer.Start();
+                            System.Windows.Threading.Dispatcher.PushFrame(waitFrame);
+                            player.Pause();
+
+                            var dv = new System.Windows.Media.DrawingVisual();
+                            using (var dc = dv.RenderOpen())
+                            {
+                                dc.DrawVideo(player, new System.Windows.Rect(0, 0, outW, outH));
+                            }
+
+                            var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                                outW, outH, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                            rtb.Render(dv);
+
+                            if (!IsMostlyBlackBitmap(rtb) || sec == offsets[offsets.Length - 1])
+                            {
+                                var encoder = new System.Windows.Media.Imaging.JpegBitmapEncoder { QualityLevel = 85 };
+                                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+                                using (var fs = System.IO.File.Create(cachePath))
+                                {
+                                    encoder.Save(fs);
+                                }
+                                success = System.IO.File.Exists(cachePath) && new System.IO.FileInfo(cachePath).Length > 512;
+                                if (success && !IsMostlyBlackBitmap(rtb))
+                                    break;
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        success = false;
+                    }
+                    finally
+                    {
+                        if (player != null)
+                        {
+                            try { player.Close(); } catch { }
+                        }
+                        done.Set();
+                    }
+                });
+                sta.SetApartmentState(System.Threading.ApartmentState.STA);
+                sta.IsBackground = true;
+                sta.Start();
+                done.WaitOne(7000);
+            }
+            return success;
+        }
+
+        private static bool IsMostlyBlackBitmap(System.Windows.Media.Imaging.BitmapSource bmp)
+        {
+            try
+            {
+                int w = bmp.PixelWidth;
+                int h = bmp.PixelHeight;
+                if (w <= 0 || h <= 0) return true;
+                int stride = w * 4;
+                byte[] pixels = new byte[stride * h];
+                bmp.CopyPixels(pixels, stride, 0);
+
+                int samples = 0;
+                int nonBlack = 0;
+                int stepY = Math.Max(1, h / 12);
+                int stepX = Math.Max(1, w / 12);
+                for (int y = stepY / 2; y < h; y += stepY)
+                {
+                    for (int x = stepX / 2; x < w; x += stepX)
+                    {
+                        int idx = y * stride + x * 4;
+                        int sum = pixels[idx] + pixels[idx + 1] + pixels[idx + 2];
+                        samples++;
+                        if (sum > 24) nonBlack++;
+                    }
+                }
+                return samples == 0 || (nonBlack * 10 < samples);
+            }
+            catch
+            {
+                return false;
             }
         }
 
@@ -980,47 +1220,131 @@ namespace LiteWall
         }
 
         /// <summary>
-        /// Configures a click-through, top-level HWND_BOTTOM wallpaper overlay that never touches
-        /// Progman or WorkerW — guaranteed visible on all Windows 10 & Windows 11 builds.
+        /// Configures a truly click-through, top-level wallpaper overlay placed directly above Progman/WorkerW
+        /// (below all normal app windows) so it never flashes behind the static desktop wallpaper.
+        /// Uses WS_EX_LAYERED | WS_EX_TRANSPARENT (required by Win32 for cross-process click-through to desktop).
         /// </summary>
         public static void ConfigureUniversalOverlay(IntPtr hwnd, Rectangle targetBounds)
         {
             if (!IsValidWindow(hwnd)) return;
+
+            bool styleChanged = false;
 
             int style = GetWindowLong(hwnd, GWL_STYLE);
             int desiredWinStyle = (style & ~WS_CHILD) | WS_POPUP;
             if (style != desiredWinStyle)
             {
                 SetWindowLong(hwnd, GWL_STYLE, desiredWinStyle);
+                styleChanged = true;
             }
 
+            // WS_EX_TRANSPARENT ONLY passes clicks through to another process (Explorer desktop)
+            // when combined with WS_EX_LAYERED (LWA_ALPHA = 255).
             int exStyle = GetWindowLong(hwnd, GWL_EXSTYLE);
-            int desiredEx = (exStyle & ~WS_EX_LAYERED) | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+            int desiredEx = exStyle | WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
             if (exStyle != desiredEx)
             {
                 SetWindowLong(hwnd, GWL_EXSTYLE, desiredEx);
+                SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                styleChanged = true;
             }
 
             if (GetAncestor(hwnd, GA_PARENT) != IntPtr.Zero)
             {
                 SetParent(hwnd, IntPtr.Zero);
+                styleChanged = true;
             }
 
+            RECT curRect;
+            bool boundsChanged = !GetWindowRect(hwnd, out curRect) ||
+                                 curRect.Left != targetBounds.Left ||
+                                 curRect.Top != targetBounds.Top ||
+                                 curRect.Width != targetBounds.Width ||
+                                 curRect.Height != targetBounds.Height;
+
+            IntPtr insertAfter = GetDesktopOverlayInsertAfter(hwnd);
+            bool needsZOrder = !IsDirectlyAboveDesktop(hwnd);
+
+            if (!styleChanged && !boundsChanged && !needsZOrder)
+                return;
+
+            uint flags = SWP_NOACTIVATE;
+            if (!needsZOrder) flags |= SWP_NOZORDER;
+            if (!boundsChanged) flags |= (SWP_NOMOVE | SWP_NOSIZE);
+            if (styleChanged) flags |= SWP_FRAMECHANGED;
+            if (!IsWindowVisible(hwnd)) flags |= SWP_SHOWWINDOW;
+
             SetWindowPos(
-                hwnd, HWND_BOTTOM,
+                hwnd, insertAfter,
                 targetBounds.Left, targetBounds.Top,
                 targetBounds.Width, targetBounds.Height,
-                SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+                flags);
         }
 
-        public static void EnforceBottomZOrder(IntPtr lParam)
+        private static bool IsDirectlyAboveDesktop(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            IntPtr progman = FindWindow("Progman", null);
+            if (progman == IntPtr.Zero) return false;
+
+            IntPtr next = GetWindow(hwnd, GW_HWNDNEXT);
+            if (next == progman) return true;
+
+            // Classic Windows 10/11 22H2/23H2 may have a top-level WorkerW directly above Progman
+            var sb = new StringBuilder(64);
+            while (next != IntPtr.Zero)
+            {
+                if (next == progman) return true;
+                sb.Length = 0;
+                GetClassName(next, sb, sb.Capacity);
+                string cls = sb.ToString();
+                if (cls == "WorkerW" || cls == "LiteWall_DesktopHost")
+                {
+                    next = GetWindow(next, GW_HWNDNEXT);
+                    continue;
+                }
+                return false;
+            }
+            return false;
+        }
+
+        private static IntPtr GetDesktopOverlayInsertAfter(IntPtr hwnd)
+        {
+            IntPtr progman = FindWindow("Progman", null);
+            if (progman != IntPtr.Zero)
+            {
+                // Insert directly above Progman (which is directly below the window above Progman)
+                IntPtr aboveProgman = GetWindow(progman, GW_HWNDPREV);
+                if (aboveProgman != IntPtr.Zero && aboveProgman != hwnd)
+                {
+                    // Skip past other LiteWall overlay hosts so multi-monitor overlays stay grouped cleanly
+                    return aboveProgman;
+                }
+            }
+            return HWND_BOTTOM;
+        }
+
+        public static void EnforceBottomZOrder(IntPtr hwnd, IntPtr lParam)
         {
             if (lParam == IntPtr.Zero) return;
             try
             {
                 var wp = (WINDOWPOS)Marshal.PtrToStructure(lParam, typeof(WINDOWPOS));
-                wp.hwndInsertAfter = HWND_BOTTOM;
-                wp.flags &= ~SWP_NOZORDER;
+
+                // Never force a Z-order change when Windows didn't request one (prevents 1-frame flicker).
+                if ((wp.flags & SWP_NOZORDER) != 0)
+                    return;
+
+                // If we are already seated directly above Progman/WorkerW, suppress any reorder
+                // that would momentarily push us behind the static desktop wallpaper.
+                if (hwnd != IntPtr.Zero && IsDirectlyAboveDesktop(hwnd))
+                {
+                    wp.flags |= SWP_NOZORDER;
+                    Marshal.StructureToPtr(wp, lParam, true);
+                    return;
+                }
+
+                wp.hwndInsertAfter = GetDesktopOverlayInsertAfter(hwnd);
                 Marshal.StructureToPtr(wp, lParam, true);
             }
             catch { }
