@@ -875,6 +875,8 @@ namespace LiteWall
             UIntPtr result;
             // Magic undocumented message that spawns WorkerW behind desktop icons
             SendMessageTimeout(progman, 0x052C, new UIntPtr(0xD), new IntPtr(0x1), SMTO_NORMAL, 1000, out result);
+            existing = FindDesktopWorkerW(progman, out isRaisedDesktop24H2);
+            if (existing != IntPtr.Zero && IsWindow(existing)) return existing;
             SendMessageTimeout(progman, 0x052C, UIntPtr.Zero, IntPtr.Zero, SMTO_NORMAL, 1000, out result);
 
             IntPtr host = FindDesktopWorkerW(progman, out isRaisedDesktop24H2);
@@ -1151,6 +1153,39 @@ namespace LiteWall
             return EnsureWindowEmbedded(hwnd, Screen.PrimaryScreen.Bounds);
         }
 
+        // Explorer can replace or reorder the static background without destroying Progman.
+        public static bool NeedsDesktopRepair(IntPtr hwnd, IntPtr host)
+        {
+            if (!IsValidWindow(host) || GetWindowParent(hwnd) != host) return true;
+            if (host != FindWindow("Progman", null)) return !IsWindowVisible(host);
+            IntPtr icons = FindWindowEx(host, IntPtr.Zero, "SHELLDLL_DefView", null);
+            IntPtr background = FindWindowEx(host, IntPtr.Zero, "WorkerW", null);
+            return IsWallpaperOutOfOrder(hwnd, icons, background);
+        }
+
+        internal static bool IsWallpaperOutOfOrder(IntPtr hwnd, IntPtr icons, IntPtr background)
+        {
+            if (icons == IntPtr.Zero || background == IntPtr.Zero) return false;
+            // Allow other monitors' wallpaper windows between these siblings.
+            const uint GW_HWNDFIRST = 0;
+            IntPtr sibling = GetWindow(icons, GW_HWNDFIRST);
+            bool foundIcons = false;
+            for (int i = 0; i < 64 && sibling != IntPtr.Zero; i++)
+            {
+                if (sibling == icons) foundIcons = true;
+                if (sibling == hwnd) return !foundIcons;
+                if (sibling == background) return true;
+                sibling = GetWindow(sibling, GW_HWNDNEXT);
+            }
+            return true;
+        }
+
+        private static IntPtr AttachmentFailed(string operation)
+        {
+            LiteWallApp.LogEvent("Attach", operation + " failed, Win32=" + Marshal.GetLastWin32Error());
+            return IntPtr.Zero;
+        }
+
         /// <summary>
         /// Ensures the wallpaper window is attached to the current WorkerW/Progman and sized to targetBounds.
         /// Handles Windows 10, Windows 11 22H2/23H2, Windows 11 24H2/25H2+ Raised Desktop, and disabled animations.
@@ -1198,9 +1233,11 @@ namespace LiteWall
             if (GetAncestor(hwnd, GA_PARENT) != host)
             {
                 SetParent(hwnd, host);
+                if (GetAncestor(hwnd, GA_PARENT) != host)
+                    return AttachmentFailed("SetParent");
             }
 
-            PositionToBounds(hwnd, host, targetBounds);
+            if (!PositionToBounds(hwnd, host, targetBounds)) return AttachmentFailed("MoveWindow");
 
             // Place strictly behind SHELLDLL_DefView (desktop icons) AND in front of child WorkerW
             if (parentIsProgman)
@@ -1208,11 +1245,13 @@ namespace LiteWall
                 IntPtr shellDefView = FindWindowEx(progman, IntPtr.Zero, "SHELLDLL_DefView", null);
                 IntPtr childWorkerW = FindWindowEx(progman, IntPtr.Zero, "WorkerW", null);
                 IntPtr insertAfter = shellDefView != IntPtr.Zero ? shellDefView : HWND_BOTTOM;
-                SetWindowPos(hwnd, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+                if (!SetWindowPos(hwnd, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW))
+                    return AttachmentFailed("SetWindowPos");
 
-                if (childWorkerW != IntPtr.Zero && childWorkerW != hwnd)
+                if (IsWallpaperOutOfOrder(hwnd, shellDefView, childWorkerW))
                 {
-                    SetWindowPos(childWorkerW, hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    if (!SetWindowPos(childWorkerW, hwnd, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE))
+                        return AttachmentFailed("Reorder background");
                 }
             }
 
@@ -1249,7 +1288,7 @@ namespace LiteWall
                 styleChanged = true;
             }
 
-            if (GetAncestor(hwnd, GA_PARENT) != IntPtr.Zero)
+            if ((style & WS_CHILD) != 0)
             {
                 SetParent(hwnd, IntPtr.Zero);
                 styleChanged = true;
@@ -1363,7 +1402,7 @@ namespace LiteWall
             PositionToBounds(hwnd, workerw, Screen.PrimaryScreen.Bounds);
         }
 
-        public static void PositionToBounds(IntPtr hwnd, IntPtr workerw, Rectangle targetBounds)
+        public static bool PositionToBounds(IntPtr hwnd, IntPtr workerw, Rectangle targetBounds)
         {
             RECT workerRect;
             int offsetX = targetBounds.Left;
@@ -1381,7 +1420,7 @@ namespace LiteWall
                 offsetY = targetBounds.Top - virt.Top;
             }
 
-            MoveWindow(hwnd, offsetX, offsetY, targetBounds.Width, targetBounds.Height, true);
+            return MoveWindow(hwnd, offsetX, offsetY, targetBounds.Width, targetBounds.Height, true);
         }
 
         [DllImport("user32.dll")]

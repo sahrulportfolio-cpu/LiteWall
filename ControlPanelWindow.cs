@@ -325,7 +325,7 @@ namespace LiteWall
                 Foreground = ShadcnUi.TextPrimary,
                 VerticalAlignment = VerticalAlignment.Center
             });
-            var verBadge = ShadcnUi.CreateBadge("v2.6.0", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
+            var verBadge = ShadcnUi.CreateBadge("v2.6.1", ShadcnUi.AccentSoft, ShadcnUi.Accent, ShadcnUi.AccentBorder);
             verBadge.Margin = new Thickness(8, 0, 0, 0);
             verBadge.VerticalAlignment = VerticalAlignment.Center;
             brandStack.Children.Add(verBadge);
@@ -1268,7 +1268,7 @@ namespace LiteWall
 
             statusVal = AddKvRow(kvGrid, 0, "Playback State", "Ready");
             vramVal = AddKvRow(kvGrid, 1, "GPU Memory (VRAM)", "Sampling...");
-            engineVal = AddKvRow(kvGrid, 2, "Desktop Engine", _config.RenderMode.ToString());
+            engineVal = AddKvRow(kvGrid, 2, "Video Engine", LiteWallApp.PlaybackEngineLabel);
             pidVal = AddKvRow(kvGrid, 3, "Process ID (PID)", "—");
             threadsVal = AddKvRow(kvGrid, 4, "Active Threads", "—");
             uptimeVal = AddKvRow(kvGrid, 5, "Session Uptime", "00:00:00");
@@ -1495,7 +1495,7 @@ namespace LiteWall
             }
 
             _perfStatusValue.Text = _statusText.Text;
-            _perfEngineValue.Text = _config.RenderMode.ToString();
+            _perfEngineValue.Text = LiteWallApp.PlaybackEngineLabel;
             _perfPidValue.Text = snap.ProcessId.ToString();
             _perfThreadsValue.Text = snap.ThreadCount.ToString();
             _perfUptimeValue.Text = string.Format("{0:D2}:{1:D2}:{2:D2}",
@@ -1617,8 +1617,9 @@ namespace LiteWall
             perfStack.Children.Add(CreateFieldLabel("Video Engine", 12));
             engineCombo = ShadcnUi.CreateSelect(new[]
             {
-                "Default (Windows Built-in)",
-                "mpv Engine (Recommended for Win11 24H2+)"
+                "Auto (Media Foundation / D3D11)",
+                "mpv (Optional download)",
+                "WPF (Compatibility)"
             });
             engineCombo.SelectionChanged += (s, e) =>
             {
@@ -2864,9 +2865,7 @@ namespace LiteWall
             }
             else
             {
-                _engineStatusText.Text = MpvEngineManager.ShouldRecommendMpvEngine()
-                    ? "Recommended on this Windows version for best stability"
-                    : "Optional: all-codec GPU engine (MP4, MKV, WebM, AV1)";
+                _engineStatusText.Text = "Optional mpv download for additional codecs";
                 _engineStatusText.Foreground = ShadcnUi.TextSecondary;
                 SetButtonContent(_engineActionBtn, "Download (" + MpvEngineManager.DownloadSizeLabel + ")", "download", ShadcnUi.Accent);
             }

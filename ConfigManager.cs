@@ -44,8 +44,9 @@ namespace LiteWall
 
     public enum VideoEngineMode
     {
-        Default = 0, // Built-in Windows Media (WPF MediaElement, zero extra download)
-        Mpv = 1      // Native libmpv GPU engine (recommended for Win11 24H2+, all codecs)
+        Default = 0, // Media Foundation with WPF fallback
+        Mpv = 1,
+        Wpf = 2
     }
 
     public class AppConfig

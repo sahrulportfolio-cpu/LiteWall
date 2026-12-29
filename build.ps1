@@ -53,6 +53,8 @@ foreach ($s in @("motionbgs", "moewalls", "livewallpapers4free", "backiee")) {
     (Join-Path $PSScriptRoot "ShadcnUi.cs") `
     (Join-Path $PSScriptRoot "WallpaperWindow.cs") `
     (Join-Path $PSScriptRoot "MpvEngineManager.cs") `
+    (Join-Path $PSScriptRoot "NativeWallpaperWindow.cs") `
+    (Join-Path $PSScriptRoot "NativePlayer.cs") `
     (Join-Path $PSScriptRoot "MpvWallpaperWindow.cs") `
     (Join-Path $PSScriptRoot "ControlPanelWindow.cs") `
     (Join-Path $PSScriptRoot "Program.cs")
@@ -72,7 +74,7 @@ Copy-Item $out (Join-Path $releaseDir "LiteWall.exe") -Force
 $guidePath = Join-Path $releaseDir "CARA_PAKAI.txt"
 @"
 ==================================================
-  LiteWall v2.6.0 — Ultra-Light Live Wallpaper
+  LiteWall v2.6.1 — Ultra-Light Live Wallpaper
 ==================================================
 
 Cara Pakai (Tanpa Install):
@@ -82,7 +84,10 @@ Cara Pakai (Tanpa Install):
 4. Klik "Tutup ke Tray (Hemat RAM)" agar berjalan senyap di pojok kanan bawah taskbar.
 
 Fitur:
-- Super ringan (~5 MB RAM di background, 0% CPU).
+- Pilih Auto (Media Foundation / D3D11) di Video Engine untuk mencoba pemutar bawaan Windows.
+- Cek Video Engine pada panel Performance. WPF (fallback) berarti pemutar cadangan aktif.
+- Jika layar hitam, coba WPF (Compatibility) lalu simpan log melalui Settings > Save Log.
+- mpv opsional. Pemakaian RAM dan GPU bergantung pada video, driver, dan jumlah monitor.
 - Multi-Monitor (Maks. 4 Monitor): pilih Monitor Utama, Duplikat, atau Nyambung (Span) lengkap dengan Identify layar, drag-and-drop urutan monitor, serta setting Portrait & Landscape per monitor.
 - Auto-Pause & otomatis lepas VRAM saat main game atau buka aplikasi fullscreen.
 - Bisa diaktifkan otomatis saat Windows menyala (centang Startup di pengaturan).
@@ -94,10 +99,10 @@ Cara Uninstall Bersih:
 
 Catatan:
 - Jika Windows SmartScreen muncul saat pertama kali buka (karena aplikasi buatan sendiri belum ada sertifikat digital berbayar), klik "More info" -> "Run anyway".
-- Tidak perlu install apa pun di Windows 10 & Windows 11.
+- Edisi Windows N atau sistem tanpa komponen media dapat memerlukan Media Feature Pack.
 "@ | Set-Content -Path $guidePath -Encoding UTF8
 
-$zipPath = Join-Path $releaseDir "LiteWall_v2.6.0_Portable.zip"
+$zipPath = Join-Path $releaseDir "LiteWall_v2.6.1_Portable.zip"
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 Compress-Archive -Path (Join-Path $releaseDir "LiteWall.exe"), $guidePath -DestinationPath $zipPath -CompressionLevel Optimal
 $zipKb = [math]::Round((Get-Item $zipPath).Length / 1KB, 1)

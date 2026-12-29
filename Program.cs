@@ -29,6 +29,7 @@ namespace LiteWall
         private MonitorSlotInfo[] _monitors = new MonitorSlotInfo[0];
         private MultiMonitorMode _activeMonitorMode = MultiMonitorMode.PrimaryOnly;
         private DesktopRenderMode _activeRenderMode = DesktopRenderMode.Auto;
+        private bool _nativeFailed;
         private VideoEngineMode _activeVideoEngine = VideoEngineMode.Default;
         private ControlPanelWindow _controlPanel; // Lazy-loaded & destroyed on close to save RAM
         private OptimizeProgressDialog _optimizeDialog;
@@ -112,13 +113,13 @@ namespace LiteWall
             SetupTrayIcon();
             StartShowUiListener();
 
-            if (!_wmpAvailable)
+            if (!PlaybackEngineAvailable)
             {
                 NotifyMissingMediaPlayer();
             }
 
             // Load last video if available
-            if (_wmpAvailable && !string.IsNullOrEmpty(_config.VideoPath) && File.Exists(_config.VideoPath))
+            if (PlaybackEngineAvailable && !string.IsNullOrEmpty(_config.VideoPath) && File.Exists(_config.VideoPath))
             {
                 _hasActiveVideo = true;
                 LoadVideoOnAllHosts(_config.VideoPath, startImmediately: true, initialPosition: null);
@@ -250,6 +251,23 @@ namespace LiteWall
             }
             catch { }
             return CreateAppIcon();
+        }
+
+        internal static string PlaybackEngineLabel
+        {
+            get
+            {
+                if (_instance == null) return "Auto";
+                if (_instance._activeVideoEngine == VideoEngineMode.Mpv) return "mpv";
+                if (_instance._activeVideoEngine == VideoEngineMode.Wpf)
+                    return _instance._nativeFailed ? "WPF (fallback)" : "WPF";
+                return "MF / D3D11";
+            }
+        }
+
+        private bool PlaybackEngineAvailable
+        {
+            get { return _wmpAvailable || _activeVideoEngine != VideoEngineMode.Wpf; }
         }
 
         private void NotifyMissingMediaPlayer()
@@ -392,6 +410,18 @@ namespace LiteWall
             _wallpapers.Clear();
         }
 
+        private VideoEngineMode ResolveEngine(HostSlot[] slots)
+        {
+            if (_config.VideoEngine == VideoEngineMode.Mpv && MpvEngineManager.IsInstalled)
+                return VideoEngineMode.Mpv;
+            if (_config.VideoEngine == VideoEngineMode.Wpf || _nativeFailed ||
+                _config.RenderMode != DesktopRenderMode.Auto ||
+                slots.Any(slot => slot.Orientation == MonitorOrientation.Portrait ||
+                                  slot.Orientation == MonitorOrientation.PortraitFlipped))
+                return VideoEngineMode.Wpf;
+            return VideoEngineMode.Default;
+        }
+
         private void RebuildWallpaperHosts(bool reloadVideo, TimeSpan? resumePosition = null)
         {
             TimeSpan pos = resumePosition ?? GetBestSavedPosition();
@@ -400,15 +430,32 @@ namespace LiteWall
             var slots = BuildTargetSlots();
             _activeMonitorMode = _config.MonitorMode;
             _activeRenderMode = _config.RenderMode;
-            bool useMpv = (_config.VideoEngine == VideoEngineMode.Mpv) && MpvEngineManager.IsInstalled;
-            _activeVideoEngine = useMpv ? VideoEngineMode.Mpv : VideoEngineMode.Default;
-
+            _activeVideoEngine = ResolveEngine(slots);
             for (int i = 0; i < slots.Length; i++)
             {
-                IWallpaperHost w = useMpv
-                    ? (IWallpaperHost)new MpvWallpaperWindow(slots[i].Bounds, slots[i].Orientation, slots[i].AllowAudio, i)
-                    : new WallpaperWindow(slots[i].Bounds, slots[i].Orientation, _config.RenderMode, slots[i].AllowAudio, i);
-                w.MediaError += OnMediaError;
+                var slot = slots[i];
+                IWallpaperHost w;
+                if (_activeVideoEngine == VideoEngineMode.Mpv)
+                    w = new MpvWallpaperWindow(slot.Bounds, slot.Orientation, slot.AllowAudio, i);
+                else if (_activeVideoEngine == VideoEngineMode.Wpf)
+                    w = new WallpaperWindow(slot.Bounds, slot.Orientation, _config.RenderMode, slot.AllowAudio, i);
+                else
+                    w = new NativeWallpaperWindow(slot.Bounds, slot.Orientation, slot.AllowAudio, i);
+
+                if (w is NativeWallpaperWindow)
+                {
+                    // Rebuild outside the current playback loop. Ignore callbacks from retired hosts.
+                    w.MediaError += message => Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (_isShuttingDown || !_wallpapers.Contains(w) || !((NativeWallpaperWindow)w).Failed) return;
+                        if (!_wmpAvailable) { w.StopAndClear(); OnMediaError(message); return; }
+                        LogEvent("MF", "Switching to WPF for this video: " + message);
+                        _nativeFailed = true;
+                        RebuildWallpaperHosts(true, GetBestSavedPosition());
+                        CheckAutoPauseState();
+                    }));
+                }
+                else w.MediaError += OnMediaError;
                 w.HostLost += OnWallpaperHostLost;
                 _wallpapers.Add(w);
             }
@@ -534,7 +581,7 @@ namespace LiteWall
             var slots = BuildTargetSlots();
             if (!AreAllHostsAlive() || slots.Length != _wallpapers.Count ||
                 _activeMonitorMode != _config.MonitorMode || _activeRenderMode != _config.RenderMode ||
-                _activeVideoEngine != _config.VideoEngine)
+                _activeVideoEngine != ResolveEngine(slots))
             {
                 RebuildWallpaperHosts(reloadVideo: _hasActiveVideo, resumePosition: GetBestSavedPosition());
                 Win32Interop.RefreshDesktopWallpaper();
@@ -617,7 +664,7 @@ namespace LiteWall
 
             if (!AnyHostHasMedia())
             {
-                statusLabel = _wmpAvailable ? "No Video Selected" : "WMP Missing";
+                statusLabel = PlaybackEngineAvailable ? "No Video Selected" : "WMP Missing";
                 for (int i = 0; i < _wallpapers.Count; i++) _wallpapers[i].PauseVideo();
             }
             else if (_manualPaused)
@@ -702,6 +749,8 @@ namespace LiteWall
         private void OnVideoSelected(string path)
         {
             StopHostRecovery();
+            bool retryNative = _nativeFailed;
+            _nativeFailed = false;
             _config.VideoPath = path;
             ConfigManager.Save(_config);
             if (!string.IsNullOrEmpty(path) && File.Exists(path))
@@ -711,13 +760,15 @@ namespace LiteWall
             _manualPaused = false;
             _recoveryPosition = TimeSpan.Zero;
             _hasActiveVideo = !string.IsNullOrEmpty(path) && File.Exists(path);
-            EnsureWallpaperWindows();
+            if (retryNative) RebuildWallpaperHosts(false);
+            else EnsureWallpaperWindows();
             LoadVideoOnAllHosts(path, startImmediately: !_autoPaused, initialPosition: null);
             EvaluatePlaybackState();
         }
 
         private void OnSettingsChanged()
         {
+            if (_config.VideoEngine != VideoEngineMode.Default) _nativeFailed = false;
             ConfigManager.Save(_config);
             ApplyMonitorLayoutChanges();
             CheckAutoPauseState();
@@ -1054,7 +1105,7 @@ namespace LiteWall
                 _controlPanel.Topmost = false;
                 _controlPanel.Focus();
 
-                MaybePromptMpvEngine(_controlPanel);
+                if (!PlaybackEngineAvailable) MaybePromptMpvEngine(_controlPanel);
             }
             else
             {

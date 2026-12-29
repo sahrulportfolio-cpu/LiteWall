@@ -8,6 +8,53 @@ using WinForms = System.Windows.Forms;
 
 namespace LiteWall
 {
+    internal sealed class NativeHostForm : WinForms.Form
+    {
+        private const int WS_EX_TOOLWINDOW = 0x00000080;
+        private const int WS_EX_NOACTIVATE = 0x08000000;
+        private const int WM_DESTROY = 0x0002;
+        private const int WM_NCHITTEST = 0x0084;
+        private const int HTTRANSPARENT = -1;
+
+        public event Action NativeDestroyed;
+
+        public NativeHostForm()
+        {
+            FormBorderStyle = WinForms.FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = WinForms.FormStartPosition.Manual;
+            BackColor = Color.Black;
+            DoubleBuffered = false;
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override WinForms.CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+                return cp;
+            }
+        }
+
+        protected override void WndProc(ref WinForms.Message m)
+        {
+            if (m.Msg == WM_NCHITTEST)
+            {
+                m.Result = new IntPtr(HTTRANSPARENT);
+                return;
+            }
+            if (m.Msg == WM_DESTROY)
+            {
+                var h = NativeDestroyed;
+                if (h != null) h();
+            }
+            base.WndProc(ref m);
+        }
+    }
+
     public interface IWallpaperHost
     {
         event Action<string> MediaError;
@@ -74,53 +121,6 @@ namespace LiteWall
 
         private static bool _libraryLoaded = false;
         private static readonly object _loadLock = new object();
-
-        private class NativeHostForm : WinForms.Form
-        {
-            private const int WS_EX_TOOLWINDOW = 0x00000080;
-            private const int WS_EX_NOACTIVATE = 0x08000000;
-            private const int WM_DESTROY = 0x0002;
-            private const int WM_NCHITTEST = 0x0084;
-            private const int HTTRANSPARENT = -1;
-
-            public event Action NativeDestroyed;
-
-            public NativeHostForm()
-            {
-                FormBorderStyle = WinForms.FormBorderStyle.None;
-                ShowInTaskbar = false;
-                StartPosition = WinForms.FormStartPosition.Manual;
-                BackColor = Color.Black;
-                DoubleBuffered = false;
-            }
-
-            protected override bool ShowWithoutActivation { get { return true; } }
-
-            protected override WinForms.CreateParams CreateParams
-            {
-                get
-                {
-                    var cp = base.CreateParams;
-                    cp.ExStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-                    return cp;
-                }
-            }
-
-            protected override void WndProc(ref WinForms.Message m)
-            {
-                if (m.Msg == WM_NCHITTEST)
-                {
-                    m.Result = new IntPtr(HTTRANSPARENT);
-                    return;
-                }
-                if (m.Msg == WM_DESTROY)
-                {
-                    var h = NativeDestroyed;
-                    if (h != null) h();
-                }
-                base.WndProc(ref m);
-            }
-        }
 
         private readonly string _title;
         private readonly NativeHostForm _form;
@@ -487,7 +487,7 @@ namespace LiteWall
             {
                 if (_usingOverlayFallback)
                     ApplyDesktopAttachment();
-                else if (!Win32Interop.IsValidWindow(_workerW) || Win32Interop.GetWindowParent(_hwnd) != _workerW)
+                else if (Win32Interop.NeedsDesktopRepair(_hwnd, _workerW))
                     ApplyDesktopAttachment();
             }
 

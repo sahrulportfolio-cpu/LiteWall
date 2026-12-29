@@ -465,7 +465,7 @@ namespace LiteWall
                 {
                     ApplyDesktopAttachment();
                 }
-                else if (!Win32Interop.IsValidWindow(_workerW) || Win32Interop.GetWindowParent(_hwnd) != _workerW)
+                else if (Win32Interop.NeedsDesktopRepair(_hwnd, _workerW))
                 {
                     ApplyDesktopAttachment();
                 }
